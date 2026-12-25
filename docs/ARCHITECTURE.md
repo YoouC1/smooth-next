@@ -73,7 +73,7 @@ about 25 MB RAM, 0.4-0.9% idle CPU.
 | Idle CPU | 0.4-0.9% | <= 0.2%, 0 wakeups when nothing animates | no timers while idle; event driven |
 | Animation | 60 Hz springs | 120/240 Hz, interruptible springs, frame pacing on compositor clock | frame time histogram |
 
-Milestone 1 today: 293,376 bytes (286.5 KiB), GUI subsystem.
+Milestone 3 today: 578,048 bytes (564.5 KiB), GUI subsystem, 63 passing tests, 0 lint findings.
 
 ### Parity and upgrades
 
@@ -103,7 +103,18 @@ PowerShell installer, CI and release workflows.
 - Tray icon and menu; clock, audio, network and power pills.
 - Install: Start menu shortcut, Installed apps registry entry, autostart; uninstall removes them and self-deletes the installed exe.
 
-### Milestone 3 - launcher and productivity
+### Milestone 3 - bar parity and superiority (done, with limits)
+- Full 12-field swap chain (flip-sequential, premultiplied, 2 buffers), `WS_EX_NOREDIRECTIONBITMAP`, no whole-window
+  system backdrop, and per-pixel `UpdateLayeredWindow` GDI fallback.
+- Glass: shadow rings, gradient tint, rim and specular highlight, system theme/transparency/accent.
+- App model: grouping by exe, active/attention/minimised states, real icons, Taskband pins, overflow, Start list.
+- Policies: fullscreen detection, hide modes with edge reveal, appbar work-area strip.
+- Flyouts and menus: volume, calendar, network, power, Start, app/bar right-click menus, EN/ZH/PL labels.
+- Config (`config.toml`, defaults, broken-file recovery), event-driven loop, detached `--watch` guard with crash
+  restart and 10-minute Explorer retry, installer shortcut icon / StartupApproved / uninstall cleanup.
+- Limits: one bar window on the primary monitor; real Windows 11 visual verification pending.
+
+### Milestone 3b - launcher and productivity (moved from the original Milestone 3 plan)
 - Start/search launcher on the Windows key: apps, settings, files, sums, shortcuts, web.
 - Alt+Tab switcher with live thumbnails (DWM thumbnails), type to filter.
 - Win+V clipboard history (texts, links, colours, files, images), search, paste back.

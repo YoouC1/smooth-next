@@ -9,6 +9,10 @@ pub struct Rect {
     pub h: i32
 }
 
+pub fn Rect.contains(r: Rect, px: i32, py: i32) -> bool {
+    px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
+}
+
 pub const BAR_HEIGHT: i32 = 56
 pub const BAR_MARGIN: i32 = 12
 pub const BAR_MIN_WIDTH: i32 = 320

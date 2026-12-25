@@ -115,6 +115,61 @@ extern i32 WINAPI DWriteCreateFactory(u32, const GUID *, void **);
 extern i32 WINAPI DCompositionCreateDevice(void *, const GUID *, void **);
 extern i32 WINAPI InternetGetConnectedState(u32 *, u32);
 
+/* extra Win32 surface used by Milestone 3 */
+extern HANDLE WINAPI CreateFileA(const char *, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
+extern BOOL WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
+extern HDC WINAPI CreateCompatibleDC(HDC);
+extern BOOL WINAPI DeleteDC(HDC);
+extern HBITMAP WINAPI CreateDIBSection(HDC, const void *, u32, void **, HANDLE, DWORD);
+extern BOOL WINAPI UpdateLayeredWindow(HWND, HDC, POINT *, void *, HDC, POINT *, u32, const void *, DWORD);
+extern u64 WINAPI GetClassLongPtrW(HWND, i32);
+extern BOOL WINAPI QueryFullProcessImageNameW(HANDLE, DWORD, LPWSTR, DWORD *);
+extern BOOL WINAPI RegisterShellHookWindow(HWND);
+extern BOOL WINAPI DeregisterShellHookWindow(HWND);
+extern HANDLE WINAPI SetWinEventHook(u32, u32, HMODULE, void *, u32, u32, u32);
+extern BOOL WINAPI UnhookWinEvent(HANDLE);
+extern BOOL WINAPI EnumDisplayMonitors(HDC, const RECT *, BOOL (WINAPI *)(HANDLE, HDC, RECT *, i64), i64);
+extern i32 WINAPI SHQueryUserNotificationState(u32 *);
+extern i32 WINAPI DwmGetColorizationColor(u32 *, BOOL *);
+extern BOOL WINAPI SystemParametersInfoW(u32, u32, void *, u32);
+extern BOOL WINAPI GetProcessTimes(HANDLE, void *, void *, void *, void *);
+extern BOOL WINAPI TerminateProcess(HANDLE, u32);
+extern i32 WINAPI GetMonitorInfoW(HANDLE, void *);
+extern i32 WINAPI GetAdaptersInfo(void *, u32 *);
+extern i32 WINAPI RegQueryValueExW(HANDLE, LPCWSTR, u32 *, u32 *, u8 *, u32 *);
+extern BOOL WINAPI RemoveDirectoryW(LPCWSTR);
+extern BOOL WINAPI TrackMouseEvent(void *);
+extern i32 WINAPI GetClassNameW(HANDLE, u16 *, i32);
+extern u64 WINAPI LoadLibraryW(LPCWSTR);
+extern i64 WINAPI GetWindowLongPtrW(HANDLE, i32);
+extern i64 WINAPI SetWindowLongPtrW(HANDLE, i32, i64);
+extern BOOL WINAPI SetWindowPos(HANDLE, HANDLE, i32, i32, i32, i32, u32);
+extern i32 WINAPI GetAsyncKeyState(i32);
+extern i32 WINAPI RegOpenKeyExW(HANDLE, LPCWSTR, u32, u32, HANDLE *);
+extern i32 WINAPI RegCloseKey(HANDLE);
+extern i32 WINAPI RegDeleteValueW(HANDLE, LPCWSTR);
+extern i32 WINAPI RegDeleteTreeW(HANDLE, LPCWSTR);
+extern i32 WINAPI DwmSetWindowAttribute(HANDLE, u32, const void *, u32);
+extern BOOL WINAPI GetWindowRect(HANDLE, RECT *);
+extern HANDLE WINAPI MonitorFromWindow(HANDLE, u32);
+extern u32 WINAPI GetWindowThreadProcessId(HANDLE, u32 *);
+extern i32 WINAPI RegisterShellHookWindow(HANDLE);
+extern u32 WINAPI RegisterWindowMessageW(LPCWSTR);
+extern HANDLE WINAPI SetWinEventHook(u32, u32, HANDLE, void *, u32, u32, u32);
+extern i32 WINAPI UnhookWinEvent(HANDLE);
+extern u64 WINAPI SetTimer(HANDLE, u64, u32, u64);
+extern i32 WINAPI KillTimer(HANDLE, u64);
+extern i32 WINAPI ShowWindowAsync(HANDLE, i32);
+extern i32 WINAPI SelectClipRgn(HDC, HANDLE);
+extern i32 WINAPI IsWindow(HANDLE);
+extern void *WINAPI FindFirstFileW(const u16 *, void *);
+extern i32 WINAPI FindNextFileW(void *, void *);
+extern i32 WINAPI FindClose(void *);
+extern u32 WINAPI GetEnvironmentVariableW(LPCWSTR, u16 *, u32);
+int sn_wait_exit_code(int pid);
+extern i32 WINAPI PrivateExtractIconsW(const u16 *, i32, i32, i32, HICON *, u32 *, u32, u32);
+
+
 static const GUID IID_IDXGIDevice = {0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
 static const GUID IID_IDXGIFactory2 = {0x50c83a1c,0xe072,0x4c48,{0x87,0xb0,0x6d,0x6f,0xa0,0x72,0x08,0x08}};
 static const GUID IID_IDXGISurface = {0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd8,0x5e,0x79}};
@@ -132,7 +187,8 @@ static const GUID IID_IPersistFile = {0x0000010b,0x0000,0x0000,{0xc0,0x00,0x00,0
 typedef struct { u64 code, a, b, c; } Event;
 #define EVQ 128
 static Event evq[EVQ]; static u32 ev_head, ev_tail;
-void sn_event_push(u64 code, u64 a, u64 b, u64 c) {
+static u64 stat_wake = 0, stat_paint = 0;
+void sn_event_push(u64 code, u64 a, u64 b, u64 c) { stat_wake++;
     u32 next = (ev_head + 1) % EVQ;
     if (next == ev_tail) return;
     evq[ev_head].code = code; evq[ev_head].a = a; evq[ev_head].b = b; evq[ev_head].c = c;
@@ -166,6 +222,26 @@ typedef struct { float l, t, r, b; } RectF;
 typedef struct { RectF rect; float rx, ry; } RoundedRect;
 typedef struct { u32 format, alpha; float dpiX, dpiY; u32 opts, pad; void *color; } BitmapProps;
 typedef struct { u32 w, h; } SizeU;
+static float rd_f(const u8 *p) {
+    u32 u = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+    union { u32 u; float f; } v; v.u = u; return v.f;
+}
+
+/* ---------------------------------------------------------------- debug log */
+/* Best-effort file log next to the executable; never a message box. */
+static void sn_log_text(const char *text) {
+    HANDLE f = CreateFileA("smooth-next-debug.log", 4, 3, NULL, 4, 0x80, NULL);
+    if (f == (HANDLE)(i64)-1) return;
+    DWORD n = 0;
+    while (text[n]) n++;
+    DWORD w = 0;
+    WriteFile(f, text, n, &w, NULL);
+    CloseHandle(f);
+}
+static void sn_log_hr(const char *what, i32 hr) {
+    (void)what; (void)hr;
+    sn_log_text("smooth-next: graphics fallback\n");
+}
 
 /* ---------------------------------------------------------------- graphics state */
 static struct {
@@ -274,18 +350,20 @@ int sn_gfx_attach(HWND hwnd, int w, int h) {
     typedef i32 (WINAPI *gp_t)(void *, const GUID *, void **);
     i32 hr = ((gp_t)V(G.dxgi)[6])(G.dxgi, &IID_IDXGIFactory2, &factory2);
     if (hr < 0 || !factory2) return 0;
-    typedef struct { u32 width, height, format, stereo, count, quality, usage, swap_effect, flags; } Desc1;
-    Desc1 d = { (u32)w, (u32)h, 87, 0, 1, 0, 0x20, 3, 0 };
+    /* Full DXGI_SWAP_CHAIN_DESC1: 12 fields. Composition swap chains need a flip
+       swap effect and premultiplied alpha, with two buffers. */
+    typedef struct { u32 width, height, format, stereo, count, quality, usage, buffer_count, scaling, swap_effect, alpha_mode, flags; } Desc1;
+    Desc1 d = { (u32)w, (u32)h, 87, 0, 1, 0, 0x20, 2, 0, 3, 1, 0 };
     void *sc = 0;
     typedef i32 (WINAPI *csc_t)(void *, void *, const void *, void *, void **);
     hr = ((csc_t)V(factory2)[24])(factory2, G.d3d, &d, NULL, &sc);
     REL(factory2);
-    if (hr < 0 || !sc) return 0;
+    if (hr < 0 || !sc) { sn_log_hr("CreateSwapChainForComposition", hr); return 0; }
     G.swapchain = sc; G.w = w; G.h = h;
     void *target = 0, *visual = 0;
     typedef i32 (WINAPI *tg_t)(void *, void *, BOOL, void **);
     hr = ((tg_t)V(G.dcomp)[6])(G.dcomp, hwnd, 1, &target);
-    if (hr < 0 || !target) { gfx_teardown_target(); return 0; }
+    if (hr < 0 || !target) { sn_log_hr("CreateTargetForHwnd", hr); gfx_teardown_target(); return 0; }
     G.target = target;
     typedef i32 (WINAPI *cv_t)(void *, void **);
     hr = ((cv_t)V(G.dcomp)[7])(G.dcomp, &visual);
@@ -381,6 +459,28 @@ static int d2d_draw(const u8 *dl, u64 len) {
                 }
                 REL(brush);
             }
+        } else if (c->op == 5 && c->len >= 16) {
+            float r2 = rd_f(payload), g2 = rd_f(payload + 4), b2 = rd_f(payload + 8), a2 = rd_f(payload + 12);
+            typedef struct { float pos, r, g, b, a; } Stop;
+            Stop stops[2];
+            stops[0].pos = 0.0f; stops[0].r = c->r; stops[0].g = c->g; stops[0].b = c->b; stops[0].a = c->a;
+            stops[1].pos = 1.0f; stops[1].r = r2; stops[1].g = g2; stops[1].b = b2; stops[1].a = a2;
+            void *coll = 0;
+            typedef i32 (WINAPI *gsc_t)(void *, const void *, u32, u32, u32, void **);
+            i32 hr = ((gsc_t)V(G.ctx)[9])(G.ctx, stops, 2, 1, 0, &coll);
+            if (hr >= 0 && coll) {
+                struct { float sx, sy, ex, ey; } props = { c->x, c->y, c->x, c->y + c->h };
+                void *brush = 0;
+                typedef i32 (WINAPI *clgb_t)(void *, const void *, void *, void *, void **);
+                hr = ((clgb_t)V(G.ctx)[10])(G.ctx, &props, coll, NULL, &brush);
+                if (hr >= 0 && brush) {
+                    RoundedRect rr = { { c->x, c->y, c->x + c->w, c->y + c->h }, c->radius, c->radius };
+                    typedef i32 (WINAPI *frr_t)(void *, const void *, void *);
+                    ((frr_t)V(G.ctx)[19])(G.ctx, &rr, brush);
+                    REL(brush);
+                }
+                REL(coll);
+            }
         } else if (c->op == 3 && c->len > 0) {
             u16 wtext[256];
             int n = MultiByteToWideChar(65001, 0, (const char *)payload, (i32)c->len, wtext, 255);
@@ -426,6 +526,7 @@ static int d2d_draw(const u8 *dl, u64 len) {
 }
 
 int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
+    stat_paint++;
     if (!G.ready) return 0;
     if (!G.bound || G.hwnd != hwnd) {
         RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
@@ -442,34 +543,44 @@ int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
 void sn_win_glass(HWND hwnd, int dark) {
     u32 v = dark ? 1u : 0u;
     DwmSetWindowAttribute(hwnd, 20, &v, 4);
-    u32 corner = 2;
-    DwmSetWindowAttribute(hwnd, 33, &corner, 4);
-    u32 border = 0xFFFFFFFEu;
-    DwmSetWindowAttribute(hwnd, 34, &border, 4);
-    u32 backdrop = 3;
-    DwmSetWindowAttribute(hwnd, 38, &backdrop, 4);
-    MARGINS m = { -1, -1, -1, -1 };
-    DwmExtendFrameIntoClientArea(hwnd, &m);
 }
 
 /* ---------------------------------------------------------------- GDI fallback */
-static u32 gdi_blend(float r, float g, float b, float a) {
+static u32 gdi_blend(float r, float g, float b, float a, u32 base) {
     if (a < 0.0f) a = 0.0f;
     if (a > 1.0f) a = 1.0f;
-    float br = 0.10f, bg = 0.09f, bb = 0.11f;
-    u32 rr = (u32)(r * a + br * (1.0f - a)) * 255u;
-    u32 gg = (u32)(g * a + bg * (1.0f - a)) * 255u;
-    u32 bbv = (u32)(b * a + bb * (1.0f - a)) * 255u;
+    float br = (float)((base >> 16) & 255) / 255.0f, bg = (float)((base >> 8) & 255) / 255.0f, bb = (float)(base & 255) / 255.0f;
+    u32 rr = (u32)((r * a + br * (1.0f - a)) * 255.0f + 0.5f);
+    u32 gg = (u32)((g * a + bg * (1.0f - a)) * 255.0f + 0.5f);
+    u32 bbv = (u32)((b * a + bb * (1.0f - a)) * 255.0f + 0.5f);
     if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bbv > 255) bbv = 255;
     return (rr << 16) | (gg << 8) | bbv;
 }
+#define GDI_BASE 0x001A1615u
 
-void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
-    RECT rc; GetClientRect(hwnd, &rc);
-    HDC hdc = GetDC(hwnd);
-    if (!hdc) return;
-    HGDIOBJ bg = CreateSolidBrush(0x001A1615u);
-    RECT full = { 0, 0, rc.right, rc.bottom };
+static void gdi_gradient(HDC dc, const Cmd *c, const u8 *payload) {
+    float r2 = rd_f(payload), g2 = rd_f(payload + 4), b2 = rd_f(payload + 8), a2 = rd_f(payload + 12);
+    i32 x = (i32)c->x, y = (i32)c->y, w = (i32)c->w, h = (i32)c->h;
+    HRGN rgn = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, (i32)(c->radius * 2.0f), (i32)(c->radius * 2.0f));
+    SelectClipRgn(dc, rgn);
+    int N = 24;
+    for (int i = 0; i < N; i++) {
+        float t = (float)i / (float)(N - 1);
+        u32 col = gdi_blend(c->r + (r2 - c->r) * t, c->g + (g2 - c->g) * t, c->b + (b2 - c->b) * t, c->a + (a2 - c->a) * t, GDI_BASE);
+        i32 y0 = y + (i32)((float)h * (float)i / (float)N);
+        i32 y1 = y + (i32)((float)h * (float)(i + 1) / (float)N) + 1;
+        RECT band = { x, y0, x + w, y1 };
+        HGDIOBJ br = CreateSolidBrush(col);
+        FillRect(dc, &band, br);
+        DeleteObject(br);
+    }
+    SelectClipRgn(dc, NULL);
+    DeleteObject(rgn);
+}
+
+static void gdi_render(HDC hdc, const u8 *dl, u64 len, int W, int H) {
+    HGDIOBJ bg = CreateSolidBrush(GDI_BASE);
+    RECT full = { 0, 0, W, H };
     FillRect(hdc, &full, bg);
     DeleteObject(bg);
     u64 at = 0;
@@ -478,9 +589,11 @@ void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
         const u8 *payload = dl + at + sizeof(Cmd);
         u64 next = at + sizeof(Cmd) + c->len;
         if (next > len) break;
-        if (c->op == 1 || c->op == 2) {
+        if (c->op == 5) {
+            gdi_gradient(hdc, c, payload);
+        } else if (c->op == 1 || c->op == 2) {
             i32 x = (i32)c->x, y = (i32)c->y, w = (i32)c->w, h = (i32)c->h;
-            u32 col = gdi_blend(c->r, c->g, c->b, c->a);
+            u32 col = gdi_blend(c->r, c->g, c->b, c->a, GDI_BASE);
             HRGN rgn = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, (i32)(c->radius * 2.0f), (i32)(c->radius * 2.0f));
             HGDIOBJ br = CreateSolidBrush(col);
             if (c->op == 1) FillRgn(hdc, rgn, br);
@@ -496,9 +609,9 @@ void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
                 HGDIOBJ font = CreateFontW(-(i32)c->size, 0, 0, 0, (i32)c->weight, 0, 0, 0, 1, 0, 0, 5, 0, (LPCWSTR)u"Segoe UI");
                 HGDIOBJ old = SelectObject(hdc, font);
                 SetBkMode(hdc, 1);
-                SetTextColor(hdc, gdi_blend(c->r, c->g, c->b, c->a));
+                SetTextColor(hdc, gdi_blend(c->r, c->g, c->b, c->a, GDI_BASE));
                 RECT r = { (i32)c->x, (i32)c->y, (i32)(c->x + c->w), (i32)(c->y + c->h) };
-                u32 flags = 0x20 | 4 | 0x800; /* singleline | vcenter | noprefix */
+                u32 flags = 0x20 | 4 | 0x800;
                 if (c->align == 1) flags |= 1;
                 else if (c->align == 2) flags |= 2;
                 DrawTextW(hdc, wtext, n, &r, flags);
@@ -511,19 +624,124 @@ void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
         }
         at = next;
     }
+}
+
+typedef struct { u8 *bits; HBITMAP bmp; HDC dc; int w, h; } LayerBuf;
+static LayerBuf LB;
+static void layer_free(void) {
+    if (LB.dc) DeleteDC(LB.dc);
+    if (LB.bmp) DeleteObject(LB.bmp);
+    LB.dc = 0; LB.bmp = 0; LB.bits = 0; LB.w = 0; LB.h = 0;
+}
+static int layer_ensure(int w, int h) {
+    if (LB.w == w && LB.h == h && LB.bits) return 1;
+    layer_free();
+    HDC screen = GetDC(NULL);
+    LB.dc = CreateCompatibleDC(screen);
+    if (screen) ReleaseDC(NULL, screen);
+    struct { u32 biSize; i32 biWidth, biHeight; u16 biPlanes, biBitCount; u32 biCompression, biSizeImage; i32 xp, yp; u32 clrUsed, clrImportant; } bih;
+    u8 *p = (u8 *)&bih; for (u32 i = 0; i < sizeof(bih); i++) p[i] = 0;
+    bih.biSize = sizeof(bih); bih.biWidth = w; bih.biHeight = -h; bih.biPlanes = 1; bih.biBitCount = 32; bih.biCompression = 0;
+    void *bits = NULL;
+    LB.bmp = CreateDIBSection(LB.dc, &bih, 0, &bits, NULL, 0);
+    if (!LB.dc || !LB.bmp || !bits) { layer_free(); return 0; }
+    SelectObject(LB.dc, LB.bmp);
+    LB.bits = (u8 *)bits; LB.w = w; LB.h = h;
+    return 1;
+}
+
+void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
+    stat_paint++;
+    RECT rc; GetClientRect(hwnd, &rc);
+    int W = rc.right - rc.left, H = rc.bottom - rc.top;
+    if (W <= 0 || H <= 0) return;
+    int layered = (GetWindowLongW(hwnd, -20) & 0x00080000) != 0;
+    if (!layered) {
+        extern i32 WINAPI SetWindowLongW(HANDLE, int, i32);
+        i32 ex0 = (i32)GetWindowLongW(hwnd, -20);
+        SetWindowLongW(hwnd, -20, ex0 | 0x00080000);
+        layered = 1;
+    }
+    if (layered && layer_ensure(W, H)) {
+        gdi_render(LB.dc, dl, len, W, H);
+        /* Per-pixel alpha: the first fill/gradient is the rounded window shape. */
+        float shape_x = 0.0f, shape_y = 0.0f, shape_w = (float)W, shape_h = (float)H, radius = (float)H / 2.0f;
+        {
+            u64 at = 0; int found = 0; float best_area = 0.0f;
+            while (at + sizeof(Cmd) <= len) {
+                const Cmd *c = (const Cmd *)(dl + at);
+                u64 payload = 0;
+                if (c->op == 3) payload = c->len;
+                else if (c->op == 4) payload = 8;
+                else if (c->op == 5) payload = 16;
+                if (c->op == 5) {
+                    shape_x = c->x; shape_y = c->y; shape_w = c->w; shape_h = c->h; radius = c->radius; found = 1;
+                    break;
+                }
+                if (c->op == 1) {
+                    float area = c->w * c->h;
+                    if (area > best_area && c->a > 0.05f) {
+                        best_area = area; shape_x = c->x; shape_y = c->y; shape_w = c->w; shape_h = c->h; radius = c->radius; found = 1;
+                    }
+                }
+                at += sizeof(Cmd) + payload;
+            }
+            if (!found) { shape_x = 0.0f; shape_y = 0.0f; shape_w = (float)W; shape_h = (float)H; radius = (float)H / 2.0f; }
+        }
+        float hw = shape_w / 2.0f, hh = shape_h / 2.0f;
+        float cx = shape_x + hw, cy = shape_y + hh;
+        float ix = hw - radius, iy = hh - radius;
+        if (ix < 0.0f) ix = 0.0f;
+        if (iy < 0.0f) iy = 0.0f;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                float px = (float)x + 0.5f - cx, py = (float)y + 0.5f - cy;
+                float ax = px < 0 ? -px : px, ay = py < 0 ? -py : py;
+                float qx = ax - ix, qy = ay - iy;
+                if (qx < 0) qx = 0; if (qy < 0) qy = 0;
+                float m = ax - ix > ay - iy ? ax - ix : ay - iy;
+                if (m > 0) m = 0;
+                float d = __builtin_sqrtf(qx * qx + qy * qy) + m - radius;
+                float a = 0.5f - d;
+                if (a < 0.0f) a = 0.0f;
+                if (a > 1.0f) a = 1.0f;
+                u8 *px4 = LB.bits + ((usize)y * (usize)W + (usize)x) * 4;
+                u32 al = (u32)(a * 255.0f + 0.5f);
+                px4[0] = (u8)((u32)px4[0] * al / 255u);
+                px4[1] = (u8)((u32)px4[1] * al / 255u);
+                px4[2] = (u8)((u32)px4[2] * al / 255u);
+                px4[3] = (u8)al;
+            }
+        }
+        POINT dst = { 0, 0 }, src = { 0, 0 };
+        struct { int w, h; } size = { W, H };
+        struct { u8 op, flags, alpha, format; } blend = { 0, 0, 255, 1 };
+        if (UpdateLayeredWindow(hwnd, NULL, NULL, &size, LB.dc, &src, 0, &blend, 2)) return;
+    }
+    HDC hdc = GetDC(hwnd);
+    if (!hdc) return;
+    gdi_render(hdc, dl, len, W, H);
     ReleaseDC(hwnd, hdc);
 }
 
 /* ---------------------------------------------------------------- window enumeration */
-typedef struct { HWND hwnd; u16 title[128]; int minimized; } WinInfo;
+typedef struct { HWND hwnd; u16 title[128]; int minimized; u32 pid; u16 exe[260]; } WinInfo;
 static WinInfo wins[64]; static int wins_n;
+static void proc_exe_path(u32 pid, u16 *buf, usize cap) {
+    buf[0] = 0;
+    HANDLE p = OpenProcess(0x1000, 0, pid);
+    if (!p) return;
+    DWORD n = (DWORD)(cap - 1);
+    if (!QueryFullProcessImageNameW(p, 0, buf, &n)) buf[0] = 0;
+    CloseHandle(p);
+}
 static BOOL WINAPI enum_win_cb(HWND h, LPARAM l) {
     (void)l;
     if (wins_n >= 64) return 1;
     if (!IsWindowVisible(h)) return 1;
     i32 ex = GetWindowLongW(h, -20);
-    if (ex & 0x00000080) return 1;       /* WS_EX_TOOLWINDOW */
-    if (ex & 0x08000000) return 1;       /* WS_EX_NOACTIVATE */
+    if (ex & 0x00000080) return 1;
+    if (ex & 0x08000000) return 1;
     if (!(ex & 0x00040000) && GetWindow(h, 4)) return 1;
     DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
     if (pid == GetCurrentProcessId()) return 1;
@@ -532,6 +750,8 @@ static BOOL WINAPI enum_win_cb(HWND h, LPARAM l) {
     if (GetWindowTextW(h, wins[wins_n].title, 128) <= 0) return 1;
     wins[wins_n].hwnd = h;
     wins[wins_n].minimized = IsIconic(h) ? 1 : 0;
+    wins[wins_n].pid = pid;
+    proc_exe_path((u32)pid, wins[wins_n].exe, 260);
     wins_n++;
     return 1;
 }
@@ -544,7 +764,16 @@ u64 sn_window_title(int i, u16 *buf, usize cap) {
     buf[n] = 0;
     return (u64)n;
 }
+u64 sn_window_exe(int i, u16 *buf, usize cap) {
+    if (i < 0 || i >= wins_n || cap == 0) return 0;
+    usize n = 0;
+    while (wins[i].exe[n] && n < cap - 1) { buf[n] = wins[i].exe[n]; n++; }
+    buf[n] = 0;
+    return (u64)n;
+}
+int sn_window_pid(int i) { return (i >= 0 && i < wins_n) ? (int)wins[i].pid : 0; }
 int sn_window_minimized(int i) { return (i >= 0 && i < wins_n) ? wins[i].minimized : 0; }
+u64 sn_foreground(void) { return (u64)(usize)GetForegroundWindow(); }
 void sn_window_activate(int i) {
     if (i < 0 || i >= wins_n) return;
     HWND h = wins[i].hwnd;
@@ -552,15 +781,47 @@ void sn_window_activate(int i) {
     if (IsIconic(h)) ShowWindow(h, 9);
     SetForegroundWindow(h);
 }
+void sn_window_focus_hwnd(u64 hwnd) {
+    HWND h = (HWND)(usize)hwnd;
+    if (!h || !IsWindow(h)) return;
+    if (GetForegroundWindow() == h) { ShowWindow(h, 6); return; }
+    if (IsIconic(h)) ShowWindow(h, 9);
+    SetForegroundWindow(h);
+}
+void sn_window_close_hwnd(u64 hwnd) { PostMessageW((HWND)(usize)hwnd, 0x0010, 0, 0); }
+int sn_window_close_pid(int pid) {
+    int n = 0;
+    for (int i = 0; i < wins_n; i++) if ((int)wins[i].pid == pid) { PostMessageW(wins[i].hwnd, 0x0010, 0, 0); n++; }
+    return n;
+}
+int sn_process_terminate(int pid) {
+    HANDLE p = OpenProcess(0x0001, 0, (DWORD)pid);
+    if (!p) return 0;
+    BOOL ok = TerminateProcess(p, 1);
+    CloseHandle(p);
+    return ok ? 1 : 0;
+}
 HICON sn_window_icon(int i) {
     if (i < 0 || i >= wins_n) return 0;
     HWND h = wins[i].hwnd;
-    HICON ic = (HICON)(usize)SendMessageW(h, 0x007F, 0, 1);
-    if (!ic) ic = (HICON)(usize)SendMessageW(h, 0x007F, 0, 0);
-    if (!ic) ic = (HICON)(usize)(i64)GetWindowLongW(h, -14);
+    HICON ic = (HICON)(usize)SendMessageW(h, 0x007F, 1, 0);          /* WM_GETICON ICON_BIG */
+    if (!ic) ic = (HICON)(usize)GetClassLongPtrW(h, -14);             /* GCLP_HICON */
+    if (!ic) ic = (HICON)(usize)SendMessageW(h, 0x007F, 2, 0);       /* ICON_SMALL2 */
+    if (!ic) ic = (HICON)(usize)SendMessageW(h, 0x007F, 0, 0);       /* ICON_SMALL */
+    if (!ic && wins[i].exe[0]) {
+        HICON big = 0;
+        if (PrivateExtractIconsW(wins[i].exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big;
+    }
     return ic;
 }
-void sn_shell_launch(const u16 *target) { ShellExecuteW(NULL, (const u16 *)u"open", target, NULL, NULL, 5); }
+void sn_shell_launch(const u16 *target) { ShellExecuteW(NULL, NULL, target, NULL, NULL, 5); }
+void sn_shell_execute(const u16 *verb, const u16 *target, const u16 *args) {
+    ShellExecuteW(NULL, verb && verb[0] ? verb : NULL, target, args && args[0] ? args : NULL, NULL, 5);
+}
+void sn_show_properties(const u16 *path) {
+    const u16 *verb = (const u16 *)u"properties";
+    ShellExecuteW(NULL, verb, path, NULL, NULL, 5);
+}
 
 /* ---------------------------------------------------------------- tray */
 typedef struct {
@@ -598,20 +859,45 @@ u64 sn_abm(DWORD op, u64 hwnd, u64 lparam) {
     return SHAppBarMessage(op, &d);
 }
 static u64 bar_list[32]; static int bar_count = 0;
+static int is_explorer_bar(HWND h) {
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (!pid) return 0;
+    u16 exe[260];
+    proc_exe_path((u32)pid, exe, 260);
+    int n = 0; while (exe[n]) n++;
+    if (n < 12) return 0;
+    const u16 *tail = (const u16 *)u"explorer.exe";
+    for (int i = 0; i < 12; i++) {
+        u16 c = exe[n - 12 + i];
+        if (c >= 'A' && c <= 'Z') c = (u16)(c + 32);
+        if (c != tail[i]) return 0;
+    }
+    return 1;
+}
 int sn_find_bars(void) {
     int n = 0;
     HWND h = NULL;
     const u16 c1[] = { 'S','h','e','l','l','_','T','r','a','y','W','n','d',0 };
     const u16 c2[] = { 'S','h','e','l','l','_','S','e','c','o','n','d','a','r','y','T','r','a','y','W','n','d',0 };
-    while ((h = FindWindowExW(NULL, h, c1, NULL)) != NULL && n < 32) bar_list[n++] = (u64)(usize)h;
+    while ((h = FindWindowExW(NULL, h, c1, NULL)) != NULL && n < 32) if (is_explorer_bar(h)) bar_list[n++] = (u64)(usize)h;
     h = NULL;
-    while ((h = FindWindowExW(NULL, h, c2, NULL)) != NULL && n < 32) bar_list[n++] = (u64)(usize)h;
+    while ((h = FindWindowExW(NULL, h, c2, NULL)) != NULL && n < 32) if (is_explorer_bar(h)) bar_list[n++] = (u64)(usize)h;
     bar_count = n;
     return n;
 }
 u64 sn_bar_at(int i) { return (i >= 0 && i < bar_count) ? bar_list[i] : 0; }
+u64 sn_tray_hwnd(void) { return sn_find_bars() > 0 ? bar_list[0] : 0; }
 void sn_show_bar(u64 h, int show) { ShowWindowAsync((HWND)(usize)h, show ? 8 : 0); }
 int sn_bar_visible(u64 h) { return IsWindowVisible((HWND)(usize)h) ? 1 : 0; }
+int sn_cursor_inside_bar(void) {
+    POINT p; GetCursorPos(&p);
+    int n = sn_find_bars();
+    for (int i = 0; i < n; i++) {
+        RECT r;
+        if (GetWindowRect((HWND)(usize)bar_list[i], &r) && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom) return 1;
+    }
+    return 0;
+}
 
 /* ---------------------------------------------------------------- single instance */
 static HANDLE instance_mutex = 0;
@@ -642,11 +928,31 @@ int sn_locale(u16 *buf, usize cap) {
 int sn_pid(void) { return (int)GetCurrentProcessId(); }
 void sn_sleep(u32 ms) { Sleep(ms); }
 int sn_wait_exit(int pid) {
+    return sn_wait_exit_code(pid);
+}
+int sn_wait_exit_code(int pid) {
     HANDLE h = OpenProcess(0x00101000, 0, (DWORD)pid);
-    if (!h) return 1;
+    if (!h) return -1;
     WaitForSingleObject(h, 0xFFFFFFFF);
+    u32 code = 0;
+    extern BOOL WINAPI GetExitCodeProcess(HANDLE, u32 *);
+    GetExitCodeProcess(h, &code);
     CloseHandle(h);
-    return 1;
+    return (int)code;
+}
+int sn_process_lived_ms(int pid) {
+    HANDLE h = OpenProcess(0x1000, 0, (DWORD)pid);
+    if (!h) return 0;
+    u64 c[4]; for (int i = 0; i < 4; i++) c[i] = 0;
+    int ok = GetProcessTimes(h, &c[0], &c[1], &c[2], &c[3]);
+    CloseHandle(h);
+    if (!ok) return 0;
+    extern void WINAPI GetSystemTimeAsFileTime(void *);
+    u64 now[2] = { 0, 0 };
+    GetSystemTimeAsFileTime(&now);
+    u64 now100 = now[0];
+    if (now100 <= c[0]) return 0;
+    return (int)((now100 - c[0]) / 10000ULL);
 }
 int sn_proc_alive(int pid) {
     HANDLE h = OpenProcess(0x00100000, 0, (DWORD)pid);
@@ -730,7 +1036,18 @@ int sn_reg_delete_tree(const u16 *subkey) {
 }
 
 /* ---------------------------------------------------------------- audio */
+static HWND audio_hwnd = 0;
+static void *audio_vol = 0;
+void sn_audio_set_hwnd(HWND h) { audio_hwnd = h; }
+typedef struct { void *vt; u32 refs; } VolCb;
+static i32 WINAPI vcb_qi(void *self, const GUID *iid, void **out) { (void)iid; if (out) *out = self; return 0; }
+static u32 WINAPI vcb_addref(void *self) { ((VolCb *)self)->refs++; return ((VolCb *)self)->refs; }
+static u32 WINAPI vcb_release(void *self) { ((VolCb *)self)->refs--; return ((VolCb *)self)->refs; }
+static i32 WINAPI vcb_notify(void *self, void *data) { (void)self; (void)data; if (audio_hwnd) PostMessageW(audio_hwnd, 0x8007, 0, 0); return 0; }
+static void *vcb_vt[4] = { (void *)vcb_qi, (void *)vcb_addref, (void *)vcb_release, (void *)vcb_notify };
+static VolCb g_vcb = { vcb_vt, 1 };
 static void *audio_volume(void) {
+    if (audio_vol) return audio_vol;
     CoInitializeEx(NULL, 2);
     void *en = 0;
     if (CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, 23, &IID_IMMDeviceEnumerator, &en) < 0 || !en) return 0;
@@ -744,6 +1061,9 @@ static void *audio_volume(void) {
     hr = ((act_t)V(dev)[3])(dev, &IID_IAudioEndpointVolume, 23, NULL, &vol);
     REL(dev);
     if (hr < 0 || !vol) return 0;
+    typedef i32 (WINAPI *regcb_t)(void *, void *);
+    ((regcb_t)V(vol)[3])(vol, &g_vcb);
+    audio_vol = vol;
     return vol;
 }
 int sn_audio_state_packed(void) {
@@ -754,7 +1074,6 @@ int sn_audio_state_packed(void) {
     typedef i32 (WINAPI *gb_t)(void *, BOOL *);
     i32 hr = ((gf_t)V(v)[9])(v, &level);
     i32 hr2 = ((gb_t)V(v)[15])(v, &m);
-    REL(v);
     if (hr < 0) return 0;
     int pct = (int)(level * 100.0f + 0.5f);
     if (pct < 0) pct = 0;
@@ -772,7 +1091,6 @@ int sn_audio_set(int pct, int muted) {
     typedef i32 (WINAPI *sb_t)(void *, BOOL, void *);
     ((sf_t)V(v)[7])(v, level, NULL);
     ((sb_t)V(v)[14])(v, (BOOL)(muted != 0), NULL);
-    REL(v);
     return 1;
 }
 
@@ -781,6 +1099,40 @@ int sn_net_state(void) {
     u32 f = 0;
     return InternetGetConnectedState(&f, 0) ? 1 : 0;
 }
+typedef struct { void *Next; u32 ComboIndex; char AdapterName[260]; char Description[132]; u32 AddressLength; u8 Address[8]; u32 Index; u32 Type; u8 rest[704 - 424]; } IPAdapterInfo;
+static IPAdapterInfo net_info[8]; static int net_info_n = 0; static int net_info_ok = 0;
+static void net_probe(void) {
+    if (net_info_ok) return;
+    u32 size = sizeof(net_info);
+    net_info_n = 0;
+    if (GetAdaptersInfo(net_info, &size) == 0) {
+        IPAdapterInfo *p = net_info;
+        while (p && net_info_n < 8) {
+            IPAdapterInfo copy = *p;
+            net_info[net_info_n] = copy;
+            net_info[net_info_n].Next = NULL;
+            net_info_n++;
+            p = (IPAdapterInfo *)p->Next;
+        }
+    }
+    net_info_ok = 1;
+}
+int sn_net_flags(void) {
+    int on = sn_net_state();
+    net_probe();
+    int wireless = 0;
+    for (int i = 0; i < net_info_n; i++) if (net_info[i].Type == 71) wireless = 1;
+    return (on ? 1 : 0) | (wireless ? 2 : 0);
+}
+u64 sn_net_name(u16 *buf, usize cap) {
+    net_probe();
+    const char *name = "";
+    for (int i = 0; i < net_info_n; i++) if (net_info[i].Description[0]) { name = net_info[i].Description; break; }
+    int n = MultiByteToWideChar(0, 0, name, -1, buf, (int)cap);
+    if (n <= 0) { if (cap > 0) buf[0] = 0; return 0; }
+    return (u64)(n - 1);
+}
+u64 sn_net_refresh(void) { net_info_ok = 0; net_probe(); return (u64)net_info_n; }
 int sn_power_packed(void) {
     u8 s[12]; for (int i = 0; i < 12; i++) s[i] = 0;
     if (!GetSystemPowerStatus(s)) return 0;
@@ -823,3 +1175,325 @@ u64 sn_cursor_client(HWND hwnd) {
 /* Blood cannot take the address of one of its own buffers; this returns the address
  * of a UTF-16 buffer Blood lent it. Nothing is stored: the caller keeps it alive. */
 u64 smooth_next_wide_addr(const u16 *text) { return (u64)(usize)text; }
+
+/* ---------------------------------------------------------------- monitors */
+typedef struct { RECT rc; RECT work; u32 dpi; int primary; } SnMon;
+static SnMon sn_mons[8]; static int sn_mon_n = 0;
+typedef i32 (WINAPI *gdfm_t)(HANDLE, i32, u32 *, u32 *);
+static int sn_mon_cb(HANDLE m, HDC dc, RECT *r, i64 data) {
+    (void)dc; (void)data;
+    if (sn_mon_n >= 8 || !r) return 1;
+    SnMon *x = &sn_mons[sn_mon_n];
+    x->rc = *r;
+    extern i32 WINAPI GetMonitorInfoW(HANDLE, void *);
+    struct { u32 cbSize; RECT rcMonitor; RECT rcWork; u32 dwFlags; } mi;
+    mi.cbSize = sizeof(mi); mi.rcMonitor = *r; mi.rcWork = *r; mi.dwFlags = 0;
+    if (GetMonitorInfoW(m, &mi)) x->work = mi.rcWork;
+    else x->work = *r;
+    x->primary = (mi.dwFlags & 1) ? 1 : 0;
+    x->dpi = 96;
+    static gdfm_t gdfm = NULL; static int tried = 0;
+    if (!tried) { tried = 1; HMODULE sh = (HMODULE)(usize)LoadLibraryW((const u16 *)u"shcore.dll"); if (sh) gdfm = (gdfm_t)GetProcAddress(sh, "GetDpiForMonitor"); }
+    if (gdfm) { u32 dx = 96, dy = 96; if (gdfm(m, 0, &dx, &dy) == 0 && dx >= 72) x->dpi = dx; }
+    sn_mon_n++;
+    return 1;
+}
+int sn_monitors_refresh(void) {
+    sn_mon_n = 0;
+    EnumDisplayMonitors(NULL, NULL, sn_mon_cb, 0);
+    if (sn_mon_n == 0) {
+        SnMon *x = &sn_mons[0];
+        x->rc.left = 0; x->rc.top = 0; x->rc.right = GetSystemMetrics(0); x->rc.bottom = GetSystemMetrics(1);
+        x->work = x->rc; x->dpi = 96; x->primary = 1; sn_mon_n = 1;
+    }
+    return sn_mon_n;
+}
+int sn_monitor_count(void) { if (sn_mon_n == 0) sn_monitors_refresh(); return sn_mon_n; }
+i64 sn_monitor_l(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].rc.left; }
+i64 sn_monitor_t(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].rc.top; }
+i64 sn_monitor_r(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].rc.right; }
+i64 sn_monitor_b(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].rc.bottom; }
+i64 sn_monitor_wl(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].work.left; }
+i64 sn_monitor_wt(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].work.top; }
+i64 sn_monitor_wr(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].work.right; }
+i64 sn_monitor_wb(int i) { if (i < 0 || i >= sn_mon_n) return 0; return sn_mons[i].work.bottom; }
+int sn_monitor_dpi(int i) { if (i < 0 || i >= sn_mon_n) return 96; return (int)sn_mons[i].dpi; }
+int sn_primary_index(void) {
+    if (sn_mon_n == 0) sn_monitors_refresh();
+    for (int i = 0; i < sn_mon_n; i++) if (sn_mons[i].primary) return i;
+    return 0;
+}
+int sn_fullscreen_monitor(void) {
+    if (sn_mon_n == 0) sn_monitors_refresh();
+    HWND h = GetForegroundWindow();
+    if (!h) return 0;
+    u16 cls[64];
+    if (GetClassNameW(h, cls, 64) <= 0) return 0;
+    struct { const u16 *n; } skip[6] = {
+        { (const u16 *)u"Progman" }, { (const u16 *)u"WorkerW" }, { (const u16 *)u"Shell_TrayWnd" },
+        { (const u16 *)u"Shell_SecondaryTrayWnd" }, { (const u16 *)u"MultitaskingViewFrame" }, { (const u16 *)u"Windows.UI.Core.CoreWindow" }
+    };
+    for (int i = 0; i < 6; i++) {
+        int k = 0;
+        while (skip[i].n[k] && cls[k] == skip[i].n[k]) k++;
+        if (skip[i].n[k] == 0 && cls[k] == 0) return 0;
+    }
+    RECT r;
+    if (!GetWindowRect(h, &r)) return 0;
+    for (int i = 0; i < sn_mon_n; i++) {
+        RECT b = sn_mons[i].rc;
+        if (r.left <= b.left && r.top <= b.top && r.right >= b.right && r.bottom >= b.bottom) return i + 1;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- appbar strip */
+int sn_strip_set(HWND hwnd, int edge, int size, int reserve) {
+    struct { u32 cbSize; u64 hWnd; u32 uCallbackMessage, uEdge; RECT rc; i64 lParam; } d;
+    d.cbSize = sizeof(d); d.hWnd = (u64)(usize)hwnd; d.uCallbackMessage = 0; d.uEdge = (u32)edge;
+    d.rc.left = d.rc.top = d.rc.right = d.rc.bottom = 0; d.lParam = 0;
+    SHAppBarMessage(0, &d);
+    if (!reserve) { SHAppBarMessage(1, &d); return 1; }
+    int x = GetSystemMetrics(0), y = GetSystemMetrics(1);
+    if (edge == 0) { d.rc.left = 0; d.rc.top = 0; d.rc.right = x; d.rc.bottom = size; }
+    else if (edge == 1) { d.rc.left = 0; d.rc.top = y - size; d.rc.right = x; d.rc.bottom = y; }
+    else if (edge == 2) { d.rc.left = 0; d.rc.top = 0; d.rc.right = size; d.rc.bottom = y; }
+    else { d.rc.left = x - size; d.rc.top = 0; d.rc.right = x; d.rc.bottom = y; }
+    SHAppBarMessage(2, &d);
+    return 1;
+}
+int sn_strip_remove(HWND hwnd) {
+    struct { u32 cbSize; u64 hWnd; u32 uCallbackMessage, uEdge; RECT rc; i64 lParam; } d;
+    d.cbSize = sizeof(d); d.hWnd = (u64)(usize)hwnd; d.uCallbackMessage = 0; d.uEdge = 0;
+    d.rc.left = d.rc.top = d.rc.right = d.rc.bottom = 0; d.lParam = 0;
+    SHAppBarMessage(1, &d);
+    return 1;
+}
+
+/* ---------------------------------------------------------------- settle */
+int sn_taskbar_settle(int edge, int size) {
+    int n = sn_find_bars();
+    int visible = 0;
+    for (int i = 0; i < n; i++) if (sn_bar_visible(bar_list[i])) visible++;
+    if (visible == 0) return 0;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- registry / theme */
+u32 sn_reg_dword(const u16 *subkey, const u16 *name, u32 fallback) {
+    HANDLE h = 0;
+    if (RegOpenKeyExW(HKCU, subkey, 0, 0x0001, &h) != 0 || !h) return fallback;
+    u32 v = 0, type = 0, sz = 4;
+    i32 r = RegQueryValueExW(h, name, NULL, &type, (u8 *)&v, &sz);
+    RegCloseKey(h);
+    if (r != 0 || type != 4) return fallback;
+    return v;
+}
+int sn_reg_binary(const u16 *subkey, const u16 *name, u8 *buf, u32 cap) {
+    HANDLE h = 0;
+    if (RegOpenKeyExW(HKCU, subkey, 0, 0x0001, &h) != 0 || !h) return 0;
+    u32 type = 0, sz = cap;
+    i32 r = RegQueryValueExW(h, name, NULL, &type, buf, &sz);
+    RegCloseKey(h);
+    if (r != 0 || type != 3) return 0;
+    return (int)sz;
+}
+int sn_apps_light_theme(void) {
+    const u16 *k = (const u16 *)u"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    const u16 *n = (const u16 *)u"AppsUseLightTheme";
+    return (int)sn_reg_dword(k, n, 0);
+}
+int sn_transparency_enabled(void) {
+    const u16 *k = (const u16 *)u"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    const u16 *n = (const u16 *)u"EnableTransparency";
+    return (int)sn_reg_dword(k, n, 1);
+}
+u32 sn_colorization(void) {
+    const u16 *k = (const u16 *)u"Software\\Microsoft\\Windows\\DWM";
+    const u16 *n = (const u16 *)u"ColorizationColor";
+    return sn_reg_dword(k, n, 0xC40078D7u);
+}
+int sn_startup_approved_disabled(const u16 *name) {
+    u8 data[8];
+    const u16 *k1 = (const u16 *)u"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder";
+    const u16 *k2 = (const u16 *)u"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    int n = -1;
+    n = sn_reg_binary(k1, name, data, 8);
+    if (n <= 0) n = sn_reg_binary(k2, name, data, 8);
+    if (n <= 0) return 0;
+    return (data[0] & 1) ? 1 : 0;
+}
+int sn_remove_dir_if_empty(const u16 *path) {
+    return RemoveDirectoryW(path) ? 1 : 0;
+}
+void sn_set_window_dark(HWND hwnd, int dark) {
+    u32 v = dark ? 1u : 0u;
+    DwmSetWindowAttribute(hwnd, 20, &v, 4);
+}
+
+/* ---------------------------------------------------------------- hooks */
+static HWND hook_hwnd = 0;
+static u32 hook_msg = 0;
+static void WINAPI sn_win_event_proc(HWND hwnd, u32 ev, HWND idobj, i32 idchild, u32 thread, u32 time) {
+    (void)hwnd; (void)ev; (void)idobj; (void)idchild; (void)thread; (void)time;
+    if (hook_hwnd) PostMessageW(hook_hwnd, 0x8008, 0, 0);
+}
+static HANDLE win_ev_hook = NULL;
+int sn_shell_hook(HWND hwnd) {
+    hook_hwnd = hwnd;
+    RegisterShellHookWindow(hwnd);
+    hook_msg = RegisterWindowMessageW((const u16 *)u"SHELLHOOK");
+    return (int)hook_msg;
+}
+int sn_shell_msg(void) { return (int)hook_msg; }
+void sn_shell_unhook(HWND hwnd) { (void)hwnd; }
+int sn_win_event_hook(HWND hwnd) {
+    hook_hwnd = hwnd;
+    if (!win_ev_hook) win_ev_hook = (HANDLE)(usize)SetWinEventHook(3, 3, NULL, (void *)sn_win_event_proc, 0, 0, 0);
+    return win_ev_hook ? 1 : 0;
+}
+void sn_win_event_unhook(void) {
+    if (win_ev_hook) { UnhookWinEvent(win_ev_hook); win_ev_hook = NULL; }
+}
+int sn_track_leave(HWND hwnd) {
+    struct { u32 cbSize; u32 dwFlags; HANDLE hwndTrack; u32 dwHoverTime; } t;
+    t.cbSize = sizeof(t); t.dwFlags = 2; t.hwndTrack = hwnd; t.dwHoverTime = 400;
+    return TrackMouseEvent(&t) ? 1 : 0;
+}
+int sn_shortcut_icon(const u16 *lnk, const u16 *icon, int idx) {
+    void *link = 0;
+    i32 hr = CoCreateInstance(&CLSID_ShellLink, NULL, 23, &IID_IShellLinkW, &link);
+    if (hr < 0 || !link) return 0;
+    typedef i32 (WINAPI *sil_t)(void *, const u16 *, int);
+    ((sil_t)V(link)[17])(link, icon, idx);
+    void *pf = 0;
+    hr = ((i32 (WINAPI *)(void *, const GUID *, void **))V(link)[0])(link, &IID_IPersistFile, &pf);
+    int ok = 0;
+    if (hr >= 0 && pf) {
+        typedef i32 (WINAPI *save_t)(void *, const u16 *, i32);
+        ok = ((save_t)V(pf)[6])(pf, lnk, 1) >= 0;
+        REL(pf);
+    }
+    REL(link);
+    return ok ? 1 : 0;
+}
+
+/* ---------------------------------------------------------------- extras for the event-driven shell */
+int sn_cursor_edge(int edge, int zone) {
+    POINT p; GetCursorPos(&p);
+    if (sn_mon_n == 0) sn_monitors_refresh();
+    int pi = sn_primary_index();
+    RECT r = pi < sn_mon_n ? sn_mons[pi].rc : sn_mons[0].rc;
+    if (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom) return 0;
+    if (edge == 0) return p.y - r.top <= zone ? 1 : 0;
+    return r.bottom - 1 - p.y <= zone ? 1 : 0;
+}
+int sn_animations_enabled(void) {
+    extern i32 WINAPI SystemParametersInfoW(u32, u32, void *, u32);
+    BOOL on = 1;
+    if (!SystemParametersInfoW(0x1042u, 0, &on, 0)) return 1;
+    return on ? 1 : 0;
+}
+int sn_spawn_detached(const u16 *path, const u16 *args) {
+    u16 line[1024]; int n = 0;
+    line[n++] = '"';
+    for (int i = 0; path[i] && n < 1000; i++) line[n++] = path[i];
+    line[n++] = '"'; line[n++] = ' ';
+    for (int i = 0; args && args[i] && n < 1020; i++) line[n++] = args[i];
+    line[n] = 0;
+    return spawn_line(path, line, 0x00000008u | 0x00000200u | 0x08000000u);
+}
+int sn_open_uri(const u16 *target) {
+    typedef i64 (WINAPI *se_t)(HANDLE, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, i32);
+    static se_t se = NULL;
+    if (!se) {
+        HMODULE m = (HMODULE)(usize)LoadLibraryW((const u16 *)u"shell32.dll");
+        if (m) se = (se_t)GetProcAddress(m, "ShellExecuteW");
+    }
+    if (!se) return 0;
+    return se(NULL, (LPCWSTR)u"open", target, NULL, NULL, 1) > 32 ? 1 : 0;
+}
+int sn_open_file_location(const u16 *path) {
+    return sn_open_uri(path);
+}
+static u16 start_names[128][64];
+static u16 start_targets[128][320];
+static int start_n = 0;
+static int start_ok = 0;
+static void start_scan_dir(const u16 *dir, int depth) {
+    if (start_n >= 128 || depth > 4) return;
+    u16 pat[512]; int n = 0;
+    for (int i = 0; dir[i] && n < 500; i++) pat[n++] = dir[i];
+    if (n > 0 && pat[n - 1] != '\\') pat[n++] = '\\';
+    pat[n++] = '*'; pat[n++] = 0;
+    struct { u32 attr; u64 ct, at, wt; u32 hi; u32 lo, hi2; u32 a, b, c; u16 name[260]; } fd;
+    void *h = FindFirstFileW(pat, &fd);
+    if (!h || h == (void *)(i64)-1) return;
+    do {
+        if (fd.name[0] == '.' && (fd.name[1] == 0 || (fd.name[1] == '.' && fd.name[2] == 0))) continue;
+        u16 full[512]; int m = 0;
+        for (int i = 0; dir[i] && m < 500; i++) full[m++] = dir[i];
+        if (m > 0 && full[m - 1] != '\\') full[m++] = '\\';
+        int nl = 0; while (fd.name[nl] && m < 505) { full[m++] = fd.name[nl++]; }
+        full[m] = 0;
+        if (fd.attr & 0x10) { start_scan_dir(full, depth + 1); continue; }
+        if (start_n >= 128) break;
+        int tl = 0; while (fd.name[tl] && tl < 120) tl++;
+        int lowerlnk = tl >= 4;
+        if (lowerlnk) {
+            const u16 *t = fd.name + tl - 4;
+            if (!((t[0] | 32) == 'l' && (t[1] | 32) == 'n' && (t[2] | 32) == 'k')) lowerlnk = 0;
+        }
+        if (lowerlnk) {
+            int k = 0;
+            for (; k < tl - 4 && k < 63; k++) start_names[start_n][k] = fd.name[k];
+            start_names[start_n][k] = 0;
+            for (int j = 0; full[j] && j < 319; j++) start_targets[start_n][j] = full[j];
+            for (int j = 0; j < 320; j++) if (j >= m) { start_targets[start_n][j] = 0; break; } else if (j == m) start_targets[start_n][j] = 0;
+            start_targets[start_n][319] = 0;
+            start_n++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+int sn_start_apps_refresh(void) {
+    if (!start_ok) {
+        start_n = 0;
+        const u16 *a = (const u16 *)u"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs";
+        const u16 *b = (const u16 *)u"C:\\Users\\Public\\Start Menu\\Programs";
+        start_scan_dir(a, 0);
+        start_scan_dir(b, 0);
+        u16 appdata[260]; u32 n = 0;
+        extern u32 WINAPI GetEnvironmentVariableW(LPCWSTR, u16 *, u32);
+        n = GetEnvironmentVariableW((const u16 *)u"APPDATA", appdata, 260);
+        if (n > 0 && n < 255) {
+            u16 dir[400]; int k = 0;
+            for (; k < (int)n && k < 300; k++) dir[k] = appdata[k];
+            const u16 *tail = (const u16 *)u"\\Microsoft\\Windows\\Start Menu\\Programs";
+            for (int j = 0; tail[j]; j++) dir[k++] = tail[j];
+            dir[k] = 0;
+            start_scan_dir(dir, 0);
+        }
+        start_ok = 1;
+    }
+    return start_n;
+}
+int sn_start_app_name(int i, u16 *buf, int cap) {
+    if (i < 0 || i >= start_n) return 0;
+    int k = 0; for (; start_names[i][k] && k < cap - 1; k++) buf[k] = start_names[i][k];
+    buf[k] = 0; return k;
+}
+int sn_start_app_target(int i, u16 *buf, int cap) {
+    if (i < 0 || i >= start_n) return 0;
+    int k = 0; for (; start_targets[i][k] && k < cap - 1; k++) buf[k] = start_targets[i][k];
+    buf[k] = 0; return k;
+}
+
+u64 sn_stats_packed(void) { return (stat_wake << 32) | (stat_paint & 0xFFFFFFFFULL); }
+void sn_stats_reset(void) { stat_wake = 0; stat_paint = 0; }
+
+int sn_running_wine(void) {
+    HMODULE m = (HMODULE)(usize)GetModuleHandleW((const u16 *)u"ntdll.dll");
+    if (!m) return 0;
+    return GetProcAddress(m, "wine_get_version") ? 1 : 0;
+}

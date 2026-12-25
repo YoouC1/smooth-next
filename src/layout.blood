@@ -8,6 +8,7 @@ pub const KIND_CLOCK: u32 = 3u32
 pub const KIND_AUDIO: u32 = 4u32
 pub const KIND_NET: u32 = 5u32
 pub const KIND_POWER: u32 = 6u32
+pub const KIND_START: u32 = 7u32
 
 @derive(Copy, Show)
 pub struct Region {
@@ -30,6 +31,7 @@ pub struct BarLayout {
     pub dpi: u32,
     pub apps_island: Option<Rect>,
     pub pins_island: Option<Rect>,
+    pub start: Region,
     pub apps: Vec<Region>,
     pub pins: Vec<Region>,
     pub clock: Region,
@@ -47,6 +49,7 @@ pub fn BarLayout.hit(l: BarLayout, px: i32, py: i32) -> Option<Region> {
     for i in 0..l.pins.len() {
         if l.pins[i].contains(px, py) { return Option.Some(l.pins[i]) }
     }
+    if l.start.contains(px, py) { return Option.Some(l.start) }
     if l.clock.contains(px, py) { return Option.Some(l.clock) }
     if l.audio.contains(px, py) { return Option.Some(l.audio) }
     if l.net.contains(px, py) { return Option.Some(l.net) }
@@ -83,8 +86,9 @@ pub fn bar_layout(bar_w: i32, bar_h: i32, dpi: u32, apps_n: u64, pins_n: u64, ha
     let clock_r = Region { id: 0u32, kind: KIND_CLOCK, x: clock_x, y: y, w: clock_w, h: ih }
     right = clock_x - gap
 
-    // Left side: running apps island, then pinned apps island.
-    let left_x = pad
+    // Left side: Start button, then the running apps island, then pinned apps.
+    let start_r = Region { id: 0u32, kind: KIND_START, x: pad, y: y, w: btn_w, h: ih }
+    let left_x = pad + btn_w + gap
     let left_limit = right - gap
     let apps: Vec<Region> = Vec.new<Region>()
     let pins: Vec<Region> = Vec.new<Region>()
@@ -92,7 +96,8 @@ pub fn bar_layout(bar_w: i32, bar_h: i32, dpi: u32, apps_n: u64, pins_n: u64, ha
     let pins_island: Option<Rect> = Option.None
     if apps_n > 0u64 {
         let island: Rect = Rect { x: left_x, y: y, w: 0, h: ih }
-        for i in 0..apps_n {
+        let fit = fit_buttons(left_limit - left_x, apps_n, btn_w, 0i32, 0i32)
+        for i in 0..fit.visible {
             let x = left_x + inner + (i.to_i32() * btn_w)
             if x + btn_w > left_limit { break }
             apps.push(Region { id: i.to_u32(), kind: KIND_APP, x: x, y: y, w: btn_w, h: ih })
@@ -119,8 +124,37 @@ pub fn bar_layout(bar_w: i32, bar_h: i32, dpi: u32, apps_n: u64, pins_n: u64, ha
     }
     BarLayout {
         bar_w: bar_w, bar_h: bar_h, dpi: dpi,
-        apps_island: apps_island, pins_island: pins_island,
+        apps_island: apps_island, pins_island: pins_island, start: start_r,
         apps: apps, pins: pins,
         clock: clock_r, audio: audio_r, net: net_r, power: power_r, has_power: has_power
     }
+}
+
+/// Width of a content-sized bar: islands shrink to exactly their buttons and pills.
+pub fn bar_content_width(dpi: u32, apps_n: u64, has_power: bool) -> i32 {
+    let pad = scale_dpi(6, dpi)
+    let gap = scale_dpi(6, dpi)
+    let inner = scale_dpi(4, dpi)
+    let btn_w = scale_dpi(38, dpi)
+    let pill_w = scale_dpi(74, dpi)
+    let clock_w = scale_dpi(128, dpi)
+    let w = pad * 2
+    let first = true
+    if apps_n > 0u64 {
+        w = w + inner * 2 + (btn_w * apps_n.to_i32())
+        first = false
+    }
+    if !first { w = w + gap }
+    w = w + clock_w + gap + pill_w + gap + pill_w
+    if has_power { w = w + gap + pill_w }
+    w
+}
+
+test "content width grows with app groups and stays centred" {
+    let none = bar_content_width(96u32, 0u64, false)
+    let two = bar_content_width(96u32, 2u64, false)
+    assert two == none + 8 + 76 + 6
+    let power = bar_content_width(96u32, 2u64, true)
+    assert power == two + 6 + 74
+    assert bar_content_width(192u32, 0u64, false) == 2 * none
 }

@@ -1,0 +1,297 @@
+/// Calendar, UI strings and glass parameter helpers. Pure and unit-tested.
+namespace smooth_next
+
+/// Days in a Gregorian month.
+pub fn days_in_month(year: u32, month: u32) -> u32 {
+    let m = if month < 1u32 { 1u32 } else { if month > 12u32 { 12u32 } else { month } }
+    if m == 2u32 {
+        let leap = (year % 4u32 == 0u32 && year % 100u32 != 0u32) || year % 400u32 == 0u32
+        return if leap { 29u32 } else { 28u32 }
+    }
+    if m == 4u32 || m == 6u32 || m == 9u32 || m == 11u32 { 30u32 } else { 31u32 }
+}
+
+/// Weekday of the first day of a month, Sunday = 0 (Sakamoto's method).
+pub fn first_weekday(year: u32, month: u32) -> u32 {
+    let t = [0i32, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if month < 3u32 { year.to_i32() - 1 } else { year.to_i32() }
+    let m = month.to_i32()
+    let r = (y + y / 4 - y / 100 + y / 400 + t[(m - 1).to_u64()] + 1) % 7
+    if r < 0 { (r + 7).to_u32() } else { r.to_u32() }
+}
+
+/// A six-week calendar grid: 0 for cells outside the month, 1..31 for days.
+pub fn calendar_grid(year: u32, month: u32) -> Vec<i32> {
+    let out = Vec.filled<i32>(42u64, 0i32)
+    let lead = first_weekday(year, month).to_u64()
+    let days = days_in_month(year, month)
+    for d in 0..days.to_u64() {
+        let idx = lead + d
+        if idx < 42u64 { out[idx] = (d + 1u64).to_i32() }
+    }
+    out
+}
+
+/// Weekday header labels (Sunday first, localized).
+pub fn weekday_headers(locale: u8) -> Vec<str> {
+    let v = Vec.new<str>()
+    if locale == LOCALE_ZH {
+        for s in ["日", "一", "二", "三", "四", "五", "六"] { v.push(s.clone()) }
+    } else {
+        let pl = ["Nd", "Pn", "Wt", "Śr", "Cz", "Pt", "Sb"]
+        let en = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+        for i in 0..7u64 { v.push(if locale == LOCALE_PL { pl[i].clone() } else { en[i].clone() }) }
+    }
+    v
+}
+
+/// Month heading: "December 2026" / "2026年12月" / "grudzień 2026".
+pub fn month_heading(locale: u8, year: u32, month: u32) -> str {
+    let m = if month < 1u32 { 1u32 } else { if month > 12u32 { 12u32 } else { month } }
+    if locale == LOCALE_ZH {
+        let s = std.text.show(year)
+        s.push("年")
+        s.push(std.text.show(m))
+        s.push("月")
+        return s
+    }
+    let en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    let pl = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"]
+    let s = if locale == LOCALE_PL { pl[(m - 1u32).to_u64()].clone() } else { en[(m - 1u32).to_u64()].clone() }
+    s.push(" ")
+    s.push(std.text.show(year))
+    s
+}
+
+/// UI strings for menus, flyouts and tooltips (EN / ZH / PL).
+pub fn tr(locale: u8, key: str) -> str {
+    if locale == LOCALE_ZH { return tr_zh(key) }
+    if locale == LOCALE_PL { return tr_pl(key) }
+    tr_en(key)
+}
+
+priv fn tr_en(key: str) -> str {
+    match key {
+        "volume" => "Volume",
+        "mute" => "Mute",
+        "unmute" => "Unmute",
+        "output" => "Output",
+        "network" => "Network",
+        "offline" => "Offline",
+        "wifi" => "Wi-Fi",
+        "ethernet" => "Ethernet",
+        "power" => "Power",
+        "battery" => "Battery",
+        "charging" => "Charging",
+        "on_battery" => "On battery",
+        "plugged" => "Plugged in",
+        "calendar" => "Calendar",
+        "today" => "Today",
+        "start" => "Start",
+        "search" => "Search apps",
+        "apps" => "Installed apps",
+        "settings" => "Settings",
+        "task_manager" => "Task Manager",
+        "top" => "Move bar to top",
+        "bottom" => "Move bar to bottom",
+        "autohide" => "Auto-hide",
+        "restore_taskbar" => "Restore Windows taskbar",
+        "quit" => "Quit",
+        "open" => "Open",
+        "new_window" => "New window",
+        "run_admin" => "Run as administrator",
+        "pin" => "Pin to bar",
+        "unpin" => "Unpin from bar",
+        "hide_app" => "Hide from bar",
+        "open_location" => "Open file location",
+        "close_window" => "Close window",
+        "close_all" => "Close all windows",
+        "end_task" => "End task",
+        "more" => "More apps",
+        "network_settings" => "Network settings",
+        "no_apps" => "No apps found",
+        _ => ""
+    }
+}
+
+priv fn tr_zh(key: str) -> str {
+    match key {
+        "volume" => "音量",
+        "mute" => "静音",
+        "unmute" => "取消静音",
+        "output" => "输出设备",
+        "network" => "网络",
+        "offline" => "已断开",
+        "wifi" => "无线网络",
+        "ethernet" => "以太网",
+        "power" => "电源",
+        "battery" => "电池",
+        "charging" => "正在充电",
+        "on_battery" => "使用电池",
+        "plugged" => "已接通电源",
+        "calendar" => "日历",
+        "today" => "今天",
+        "start" => "开始",
+        "search" => "搜索应用",
+        "apps" => "已安装应用",
+        "settings" => "设置",
+        "task_manager" => "任务管理器",
+        "top" => "将栏移到顶部",
+        "bottom" => "将栏移到底部",
+        "autohide" => "自动隐藏",
+        "restore_taskbar" => "恢复 Windows 任务栏",
+        "quit" => "退出",
+        "open" => "打开",
+        "new_window" => "新窗口",
+        "run_admin" => "以管理员身份运行",
+        "pin" => "固定到栏",
+        "unpin" => "从栏取消固定",
+        "hide_app" => "从栏隐藏",
+        "open_location" => "打开文件位置",
+        "close_window" => "关闭窗口",
+        "close_all" => "关闭所有窗口",
+        "end_task" => "结束任务",
+        "more" => "更多应用",
+        "network_settings" => "网络设置",
+        "no_apps" => "未找到应用",
+        _ => ""
+    }
+}
+
+priv fn tr_pl(key: str) -> str {
+    match key {
+        "volume" => "Głośność",
+        "mute" => "Wycisz",
+        "unmute" => "Wyłącz wyciszenie",
+        "output" => "Wyjście",
+        "network" => "Sieć",
+        "offline" => "Brak połączenia",
+        "wifi" => "Wi-Fi",
+        "ethernet" => "Ethernet",
+        "power" => "Zasilanie",
+        "battery" => "Bateria",
+        "charging" => "Ładowanie",
+        "on_battery" => "Na baterii",
+        "plugged" => "Podłączony",
+        "calendar" => "Kalendarz",
+        "today" => "Dzisiaj",
+        "start" => "Start",
+        "search" => "Szukaj aplikacji",
+        "apps" => "Zainstalowane aplikacje",
+        "settings" => "Ustawienia",
+        "task_manager" => "Menedżer zadań",
+        "top" => "Przenieś pasek na górę",
+        "bottom" => "Przenieś pasek na dół",
+        "autohide" => "Automatyczne ukrywanie",
+        "restore_taskbar" => "Przywróć pasek zadań Windows",
+        "quit" => "Zakończ",
+        "open" => "Otwórz",
+        "new_window" => "Nowe okno",
+        "run_admin" => "Uruchom jako administrator",
+        "pin" => "Przypnij do paska",
+        "unpin" => "Odepnij od paska",
+        "hide_app" => "Ukryj na pasku",
+        "open_location" => "Otwórz lokalizację pliku",
+        "close_window" => "Zamknij okno",
+        "close_all" => "Zamknij wszystkie okna",
+        "end_task" => "Zakończ zadanie",
+        "more" => "Więcej aplikacji",
+        "network_settings" => "Ustawienia sieci",
+        "no_apps" => "Nie znaleziono aplikacji",
+        _ => ""
+    }
+}
+
+// ------------------------------------------------ glass parameters
+
+/// Rim opacity: bright at the top, fading to ~30% at the bottom.
+pub fn rim_alpha(t: f32) -> f32 {
+    let k = t.clamp(0.0f32, 1.0f32)
+    0.40f32 - 0.28f32 * k
+}
+
+/// Specular highlight strength along the top edge.
+pub fn specular_alpha(tint: f32, dark: bool) -> f32 {
+    let base = if dark { 0.16f32 } else { 0.55f32 }
+    base * (0.55f32 + 0.45f32 * tint.clamp(0.0f32, 1.0f32))
+}
+
+/// Shadow rings: (grow px, alpha). Wide soft fall-off plus a tight contact shadow.
+pub fn shadow_rings(scale: i32, strength: f32) -> Vec<(i32, f32)> {
+    let s = if scale < 1 { 1 } else { scale }
+    let k = strength.clamp(0.0f32, 1.0f32)
+    let v = Vec.new<(i32, f32)>()
+    v.push((s * 3, 0.10f32 * k))
+    v.push((s * 2, 0.08f32 * k))
+    v.push((s * 1, 0.12f32 * k))
+    v
+}
+
+/// Content-sized bar: width from its parts, centred on the monitor.
+pub fn centered_bar_rect(mon: Rect, content_w: i32, bar_h: i32, margin: i32, edge: Edge) -> Rect {
+    let w = content_w
+    if w < 1 { w = 1 }
+    if w > mon.w - 2 * margin { w = mon.w - 2 * margin }
+    if w < 1 { w = 1 }
+    let x = mon.x + (mon.w - w) / 2
+    let y = if edge is .Top { mon.y + margin } else { mon.y + mon.h - bar_h - margin }
+    Rect { x: x, y: y, w: w, h: bar_h }
+}
+
+/// Fallback accent when no wallpaper colour can be found.
+pub fn default_accent() -> Color {
+    rgb(0x3B82F6u32)
+}
+
+test "calendar grid starts on the right weekday" {
+    assert days_in_month(2024u32, 2u32) == 29u32
+    assert days_in_month(2026u32, 2u32) == 28u32
+    assert days_in_month(2026u32, 12u32) == 31u32
+    assert first_weekday(2025u32, 12u32) == 1u32
+    assert first_weekday(2026u32, 1u32) == 4u32
+    let g = calendar_grid(2026u32, 12u32)
+    assert g.len() == 42u64
+    assert g[0] == 0i32 && g[1] == 0i32 && g[2] == 1i32 && g[32] == 31i32 && g[33] == 0i32
+    let g2 = calendar_grid(2026u32, 1u32)
+    assert g2[4] == 1i32 && g2[34] == 31i32
+    assert month_heading(LOCALE_EN, 2026u32, 12u32) == "December 2026"
+    assert month_heading(LOCALE_ZH, 2026u32, 12u32) == "2026年12月"
+    assert month_heading(LOCALE_PL, 2026u32, 12u32).starts_with("grudzień")
+    assert weekday_headers(LOCALE_EN).len() == 7u64
+    assert weekday_headers(LOCALE_ZH)[0] == "日"
+}
+
+test "UI strings exist in all three languages" {
+    let keys = ["volume", "mute", "network", "settings", "quit", "open", "pin", "calendar", "today", "task_manager"]
+    for k in keys {
+        assert tr(LOCALE_EN, k) != ""
+        assert tr(LOCALE_ZH, k) != ""
+        assert tr(LOCALE_PL, k) != ""
+        assert tr(LOCALE_EN, k) != tr(LOCALE_ZH, k)
+    }
+    assert tr(LOCALE_EN, "nonsense_key") == ""
+    assert tr(LOCALE_EN, "settings") == "Settings"
+    assert tr(LOCALE_ZH, "quit") == "退出"
+}
+
+test "glass rim, specular and shadow parameters" {
+    assert rim_alpha(0.0f32) > rim_alpha(1.0f32)
+    assert (rim_alpha(1.0f32) / rim_alpha(0.0f32) - 0.3f32).abs() < 0.01f32
+    assert specular_alpha(0.7f32, false) > specular_alpha(0.7f32, true)
+    assert specular_alpha(0.9f32, true) > specular_alpha(0.3f32, true)
+    let rings = shadow_rings(2i32, 1.0f32)
+    assert rings.len() == 3u64
+    assert rings[0].0 > rings[2].0
+    assert shadow_rings(0i32, 0.5f32)[0].0 == 3i32
+}
+
+test "centered bar stays on its monitor" {
+    let mon = Rect { x: 1920, y: 0, w: 2560, h: 1440 }
+    let r = centered_bar_rect(mon, 800i32, 56i32, 12i32, Edge.Bottom)
+    assert r.x == 1920 + (2560 - 800) / 2
+    assert r.y == 1440 - 56 - 12
+    let wide = centered_bar_rect(mon, 9999i32, 56i32, 12i32, Edge.Top)
+    assert wide.x == 1920 + 12 && wide.w == 2560 - 24 && wide.y == 12
+    let top = centered_bar_rect(Rect { x: 0, y: 0, w: 1920, h: 1080 }, 600i32, 56i32, 12i32, Edge.Top)
+    assert top.y == 12
+}

@@ -49,7 +49,7 @@ test "unknown options are refused" {
 }
 
 test "version line is exact" {
-    assert version_line() == "Smooth Next 0.2.0\n"
+    assert version_line() == "Smooth Next 0.3.0\n"
     let h = help_text()
     assert h.contains("--try") && h.contains("--install") && h.contains("--uninstall") && h.contains("--quit") && h.contains("--restore")
 }
@@ -166,6 +166,7 @@ priv layer FakeWindows(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): Wind
         std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| { d.guards += 1 })
         true
     }
+    fn run_watch(_pid: u32) -> u8 { 0u8 }
 }
 
 priv layer FakeCompositor(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): CompositorOs {
@@ -310,8 +311,9 @@ test "mixing and alpha" {
 
 test "bar layout puts apps left and pills right" {
     let l = bar_layout(640, 56, 96u32, 2u64, 3u64, true)
-    assert l.apps.len() == 2u64 && l.pins.len() == 3u64
-    assert l.apps[0].kind == KIND_APP && l.apps[0].x == 10 && l.apps[1].x == 48
+    assert l.apps.len() == 2u64 && l.pins.len() == 2u64
+    assert l.apps[0].kind == KIND_APP && l.start.kind == KIND_START && l.start.x == 6
+    assert l.apps[0].x == 54 && l.apps[1].x == 92
     assert l.pins[0].kind == KIND_PIN
     assert l.clock.x == 266 && l.clock.w == 128
     assert l.audio.x == 400 && l.net.x == 480 && l.power.x == 560
@@ -320,12 +322,13 @@ test "bar layout puts apps left and pills right" {
 
 test "layout hit testing finds each region" {
     let l = bar_layout(640, 56, 96u32, 2u64, 3u64, true)
-    if l.hit(20, 28) is .Some(r) { assert r.kind == KIND_APP && r.id == 0u32 } else { assert false }
+    if l.hit(20, 28) is .Some(r) { assert r.kind == KIND_START } else { assert false }
+    if l.hit(60, 28) is .Some(r) { assert r.kind == KIND_APP && r.id == 0u32 } else { assert false }
     if l.hit(330, 28) is .Some(c) { assert c.kind == KIND_CLOCK } else { assert false }
     if l.hit(437, 28) is .Some(a) { assert a.kind == KIND_AUDIO } else { assert false }
     if l.hit(517, 28) is .Some(n) { assert n.kind == KIND_NET } else { assert false }
     if l.hit(597, 28) is .Some(p) { assert p.kind == KIND_POWER } else { assert false }
-    assert l.hit(250, 28).is_none()
+    assert l.hit(240, 28).is_none()
     assert l.hit(0, 0).is_none()
     assert l.hit(639, 55).is_none()
 }
@@ -389,5 +392,5 @@ test "install paths and registry layout" {
     let cmd = self_delete_command("C:\\P\\smooth.exe", "C:\\P")
     assert cmd.contains("ping") && cmd.contains("del /f /q") && cmd.contains("rmdir")
     assert cmd.contains("C:\\P\\smooth.exe")
-    assert version_only() == "0.2.0"
+    assert version_only() == "0.3.0"
 }

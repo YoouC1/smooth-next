@@ -1,0 +1,487 @@
+/// The desktop-bar model: window grouping, pinned taskbar entries, overflow,
+/// fullscreen classification, hide policy, menus and flyout placement. Pure.
+namespace smooth_next
+
+pub struct WinRow {
+    pub hwnd: u64,
+    pub exe: str,
+    pub title: str,
+    pub minimized: bool,
+    pub attention: bool,
+    pub icon: u64 = 0u64,
+    pub pid: i32 = 0i32
+}
+
+pub struct AppGroup {
+    pub key: str,
+    pub exe: str,
+    pub title: str,
+    pub hwnd: u64,
+    pub windows: Vec<WinRow>,
+    pub count: u64,
+    pub minimized: bool,
+    pub active: bool,
+    pub attention: bool,
+    pub pinned: bool
+}
+
+pub fn lower_key(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 { out.push_byte((c + 32u32).to_u8()) } else {
+            if c < 128u32 { out.push_byte(c.to_u8()) } else {
+                let b = std.bytes.Bytes.new()
+                if c < 0x800u32 {
+                    b.push_byte((0xC0u32 | (c >> 6u32)).to_u8())
+                } else {
+                    b.push_byte((0xE0u32 | (c >> 12u32)).to_u8())
+                    b.push_byte((0x80u32 | ((c >> 6u32) & 0x3Fu32)).to_u8())
+                }
+                b.push_byte((0x80u32 | (c & 0x3Fu32)).to_u8())
+                out.push_bytes(b.view_of())
+            }
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? s.clone()
+}
+
+priv fn contains_key(list: [str], key: str) -> bool {
+    for i in 0..list.len() {
+        if lower_key(list[i]) == key { return true }
+    }
+    false
+}
+
+priv fn rank_of(list: [str], key: str) -> u64 {
+    for i in 0..list.len() {
+        if lower_key(list[i]) == key { return i }
+    }
+    999999u64
+}
+
+/// Collapse windows into one button per application: order from config, then
+/// pinned apps, then the rest in first-seen order. Hidden apps are dropped.
+pub fn group_windows(rows: Vec<WinRow>, foreground: u64, hidden: [str], order: [str], pins: [str]) -> Vec<AppGroup> {
+    // 1. Keys in display order.
+    let keys = Vec.new<str>()
+    let exes = Vec.new<str>()
+    for i in 0..order.len() {
+        let k = lower_key(order[i])
+        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        match exe_for_key(rows, pins, k) {
+            .Some(ex) => { keys.push(k); exes.push(ex) },
+            .None => {}
+        }
+    }
+    for i in 0..pins.len() {
+        let k = lower_key(pins[i])
+        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        match exe_for_key(rows, pins, k) {
+            .Some(ex) => { keys.push(k); exes.push(ex) },
+            .None => {}
+        }
+    }
+    for i in 0..rows.len() {
+        let k = lower_key(rows[i].exe)
+        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        keys.push(k)
+        exes.push(rows[i].exe.clone())
+    }
+    // 2. One group per key.
+    let groups = Vec.new<AppGroup>()
+    for ki in 0..keys.len() {
+        let key = keys[ki]
+        let wins = Vec.new<WinRow>()
+        let title = ""
+        let hwnd = 0u64
+        let pinned = contains_key(pins, key)
+        for ri in 0..rows.len() {
+            if lower_key(rows[ri].exe) == key {
+                let w = WinRow { hwnd: rows[ri].hwnd, exe: rows[ri].exe.clone(), title: rows[ri].title.clone(), minimized: rows[ri].minimized, attention: rows[ri].attention }
+                wins.push(w)
+            }
+        }
+        if wins.len() > 0u64 {
+            title = wins[0].title.clone()
+            hwnd = wins[0].hwnd
+        } else {
+            title = file_stem(exes[ki])
+        }
+        let active = false
+        let att = false
+        let all_min = wins.len() > 0u64
+        for wi in 0..wins.len() {
+            if wins[wi].hwnd == foreground { active = true }
+            if wins[wi].attention { att = true }
+            if !wins[wi].minimized { all_min = false }
+        }
+        groups.push(AppGroup {
+            key: key.clone(), exe: exes[ki].clone(), title: title, hwnd: hwnd,
+            count: wins.len(), windows: wins, minimized: all_min,
+            active: active, attention: att, pinned: pinned
+        })
+    }
+    groups
+}
+
+priv fn has_key(keys: [str], k: str) -> bool {
+    for i in 0..keys.len() { if keys[i] == k { return true } }
+    false
+}
+
+priv fn exe_for_key(rows: [WinRow], pins: [str], key: str) -> Option<str> {
+    for i in 0..rows.len() {
+        if lower_key(rows[i].exe) == key { return Option.Some(rows[i].exe.clone()) }
+    }
+    for i in 0..pins.len() {
+        if lower_key(pins[i]) == key { return Option.Some(pins[i].clone()) }
+    }
+    Option.None
+}
+
+pub fn file_stem(path: str) -> str {
+    let slash = path.rfind("\\") ?? 0u64
+    let start = 0u64
+    if path.contains("\\") { start = slash + 1u64 }
+    let s = path[start..path.len()].clone()
+    if lower_ends(s, ".exe") { return s[0u64..s.len() - 4u64].clone() }
+    s
+}
+
+priv fn lower_ends(s: str, tail: str) -> bool {
+    if s.len() < tail.len() { return false }
+    lower_key(s[s.len() - tail.len()..s.len()].clone()) == tail
+}
+
+/// Find a group by hwnd; returns its index or -1.
+pub fn group_of_hwnd(rows: [WinRow], hwnd: u64) -> i64 {
+    for i in 0..rows.len() {
+        if rows[i].hwnd == hwnd { return i.to_i64() }
+    }
+    -1i64
+}
+
+/// Extract executable paths embedded in the Taskband `Favorites` binary blob:
+/// scan UTF-16LE runs for `...\name.exe` strings starting with a drive letter.
+pub fn favorites_paths(blob: [u8]) -> Vec<str> {
+    let out = Vec.new<str>()
+    for off in 0..2u64 {
+        if off >= blob.len() { continue }
+        let units = Vec.new<u16>()
+        let n = (blob.len() - off) / 2u64
+        for i in 0..n {
+            let lo = blob[off + i * 2u64].to_u16()
+            let hi = blob[off + i * 2u64 + 1u64].to_u16()
+            units.push(lo | (hi << 8u16))
+        }
+        scan_units(units, mut out)
+    }
+    out
+}
+
+priv fn scan_units(units: Vec<u16>, mut out: Vec<str>) {
+    let run = Vec.new<u16>()
+    for i in 0..=units.len() {
+        let u: u16 = if i < units.len() { units[i] } else { 0u16 }
+        let printable = u >= 32u16 && u <= 126u16
+        if printable {
+            run.push(u)
+        } else {
+            if run.len() >= 5u64 {
+                let s = std.text.from_utf8(units_to_ascii(run)) ?? ""
+                if s.contains(":\\") && lower_key(s).contains(".exe") {
+                    let start = find_drive_start(s)
+                    let end = find_exe_end(s)
+                    if end > start && start < s.len() {
+                        let p = s[start..end].clone()
+                        let dup = false
+                        for j in 0..out.len() { if lower_key(out[j]) == lower_key(p) { dup = true } }
+                        if !dup { out.push(p) }
+                    }
+                }
+            }
+            run.clear()
+        }
+    }
+}
+
+priv fn units_to_ascii(units: Vec<u16>) -> Vec<u8> {
+    let v = Vec.new<u8>()
+    for i in 0..units.len() { v.push(units[i].to_u8()) }
+    v
+}
+
+priv fn find_drive_start(s: str) -> u64 {
+    // Look for the last "X:\" pattern (drive letter + colon + backslash).
+    let found = 0u64
+    for i in 0..s.len() {
+        if i >= 1u64 && i + 1u64 < s.len() && s.byte(i) == 58u8 && s.byte(i + 1u64) == 92u8 {
+            found = i - 1u64
+        }
+    }
+    found
+}
+
+priv fn find_exe_end(s: str) -> u64 {
+    let low = lower_key(s)
+    let at = low.find(".exe") ?? 0u64
+    if low.contains(".exe") { at + 4u64 } else { 0u64 }
+}
+
+@derive(Copy, Show)
+pub struct OverlapFit {
+    pub spacing: i32,
+    pub visible: u64,
+    pub overflow: bool
+}
+
+/// Fit `count` buttons of width `btn_w` into `avail_px`, shrinking the gap from
+/// `gap` down to `min_gap` first, then keeping as many buttons as fit and showing
+/// an overflow affordance.
+pub fn fit_buttons(avail_px: i32, count: u64, btn_w: i32, gap: i32, min_gap: i32) -> OverlapFit {
+    if count == 0u64 || btn_w <= 0 { return OverlapFit { spacing: gap, visible: 0u64, overflow: false } }
+    let sp = gap
+    while sp > min_gap {
+        let need = (btn_w * count.to_i32()) + (sp * (count.to_i32() - 1))
+        if need <= avail_px { break }
+        sp -= 1
+    }
+    let need = (btn_w * count.to_i32()) + (sp * (count.to_i32() - 1))
+    if need <= avail_px { return OverlapFit { spacing: sp, visible: count, overflow: false } }
+    // Leave room for one overflow button.
+    let room = avail_px - btn_w
+    if room < btn_w { return OverlapFit { spacing: sp, visible: 1u64, overflow: count > 1u64 } }
+    let fit = (room + sp) / (btn_w + sp)
+    let vis = if fit < 1i32 { 1u64 } else { fit.to_u64() }
+    OverlapFit { spacing: sp, visible: vis, overflow: true }
+}
+
+/// Fullscreen classification used by the bar's hide policy.
+priv fn fullscreen_class(cls: str) -> bool {
+    let l = lower_key(cls)
+    l == "progman" || l == "workerw" || l == "shell_traywnd" || l == "xamlexplorerhostislandwindow" || l == "foregroundstaging" || l == "multitaskingviewframe" || l == "shell_secondarytraywnd" || l == "smoothnextbar"
+}
+
+/// True when a window rect covers a whole monitor and it is not a maximised
+/// captioned window.
+priv fn is_fullscreen_rect(win: Rect, mon: Rect, maximized_with_caption: bool) -> bool {
+    if maximized_with_caption { return false }
+    win.x <= mon.x && win.y <= mon.y && win.x + win.w >= mon.x + mon.w && win.y + win.h >= mon.y + mon.h
+}
+
+/// SHQueryUserNotificationState value for a D3D fullscreen game.
+priv fn quns_fullscreen(state: u32) -> bool {
+    state == 3u32
+}
+
+@derive(Copy, Eq, Show)
+pub enum HideMode { Never, Always, WhenReaches }
+
+pub fn hide_mode_of(s: str) -> HideMode {
+    if s == "always" { HideMode.Always } else {
+        if s == "when_reaches" { HideMode.WhenReaches } else { HideMode.Never }
+    }
+}
+
+/// Whether the bar should be hidden right now.
+/// `fullscreen` is on this monitor, `reached` means a window touches the bar edge,
+/// `revealed` means the pointer is at the edge and pulled the bar out.
+pub fn bar_hidden(mode: HideMode, fullscreen: bool, reached: bool, revealed: bool) -> bool {
+    if fullscreen { return true }
+    match mode {
+        .Never => false,
+        .Always => !revealed,
+        .WhenReaches => reached && !revealed
+    }
+}
+
+/// Appbar strip rectangle for work-area reservation along a monitor edge.
+pub fn strip_rect(mon: Rect, top: bool, height: i32) -> Rect {
+    if top { Rect { x: mon.x, y: mon.y, w: mon.w, h: height } }
+    else { Rect { x: mon.x, y: mon.y + mon.h - height, w: mon.w, h: height } }
+}
+
+/// Flyout panel placement: above the bar at the bottom edge, below at the top,
+/// centred on the bar and clamped to the monitor.
+pub fn place_flyout(bar: Rect, w: i32, h: i32, mon: Rect, edge: Edge, gap: i32) -> Rect {
+    let x = bar.x + (bar.w - w) / 2
+    if x < mon.x + 4 { x = mon.x + 4 }
+    if x + w > mon.x + mon.w - 4 { x = mon.x + mon.w - 4 - w }
+    let y = if edge is .Top { bar.y + bar.h + gap } else { bar.y - gap - h }
+    if y < mon.y + 4 { y = mon.y + 4 }
+    if y + h > mon.y + mon.h - 4 { y = mon.y + mon.h - 4 - h }
+    Rect { x: x, y: y, w: w, h: h }
+}
+
+/// Volume slider: position 0..100 from a pointer x inside a track of `width` px.
+pub fn slider_volume(x: i32, width: i32) -> i32 {
+    if width <= 0 { return 0 }
+    let v = ((x.to_f64() / width.to_f64()) * 100.0f64).round().to_i32()
+    std.num.clamp(v, 0i32, 100i32)
+}
+
+@derive(Show)
+pub struct MenuItem {
+    pub id: u32,
+    pub label: str,
+    pub danger: bool
+}
+
+pub fn app_menu(app_pinned: bool, running: bool, is_explorer: bool) -> Vec<MenuItem> {
+    let v = Vec.new<MenuItem>()
+    v.push(MenuItem { id: 1u32, label: "Open", danger: false })
+    v.push(MenuItem { id: 2u32, label: "New window", danger: false })
+    v.push(MenuItem { id: 3u32, label: "Run as administrator", danger: false })
+    v.push(MenuItem { id: 4u32, label: if app_pinned { "Unpin from bar" } else { "Pin to bar" }, danger: false })
+    v.push(MenuItem { id: 5u32, label: "Hide from bar", danger: false })
+    v.push(MenuItem { id: 6u32, label: "Open file location", danger: false })
+    if running {
+        v.push(MenuItem { id: 7u32, label: "Close window", danger: false })
+        v.push(MenuItem { id: 8u32, label: "Close all windows", danger: true })
+        if !is_explorer { v.push(MenuItem { id: 9u32, label: "End task", danger: true }) }
+    }
+    v
+}
+
+pub fn bar_menu() -> Vec<MenuItem> {
+    let v = Vec.new<MenuItem>()
+    v.push(MenuItem { id: 20u32, label: "Settings", danger: false })
+    v.push(MenuItem { id: 21u32, label: "Task Manager", danger: false })
+    v.push(MenuItem { id: 22u32, label: "Move bar to top", danger: false })
+    v.push(MenuItem { id: 23u32, label: "Auto-hide", danger: false })
+    v.push(MenuItem { id: 24u32, label: "Restore Windows taskbar", danger: false })
+    v.push(MenuItem { id: 25u32, label: "Quit", danger: true })
+    v
+}
+
+test "windows are grouped by application and ordered" {
+    let rows = Vec.new<WinRow>()
+    rows.push(WinRow { hwnd: 1u64, exe: "C:\\A\\a.exe", title: "one", minimized: false, attention: false })
+    rows.push(WinRow { hwnd: 2u64, exe: "C:\\B\\b.exe", title: "two", minimized: true, attention: true })
+    rows.push(WinRow { hwnd: 3u64, exe: "c:\\a\\A.EXE", title: "three", minimized: true, attention: false })
+    let empty = Vec.new<str>()
+    let g = group_windows(rows, 3u64, empty.view_of(), empty.view_of(), empty.view_of())
+    assert g.len() == 2u64
+    assert g[0].key == "c:\\a\\a.exe" && g[0].count == 2u64
+    assert g[0].active && !g[0].minimized && !g[0].attention
+    assert g[1].count == 1u64 && g[1].minimized && g[1].attention && !g[1].active
+}
+
+test "hidden apps are dropped and pinned apps appear" {
+    let rows = Vec.new<WinRow>()
+    rows.push(WinRow { hwnd: 1u64, exe: "C:\\A\\a.exe", title: "a", minimized: false, attention: false })
+    let hidden = ["C:\\A\\A.EXE"]
+    let pins = ["C:\\P\\p.exe"]
+    let empty = Vec.new<str>()
+    let g = group_windows(rows, 9u64, hidden, empty.view_of(), pins)
+    assert g.len() == 1u64
+    assert g[0].pinned && g[0].count == 0u64 && g[0].exe == "C:\\P\\p.exe"
+    assert g[0].title == "p"
+}
+
+test "config order puts chosen apps first" {
+    let rows = Vec.new<WinRow>()
+    rows.push(WinRow { hwnd: 1u64, exe: "C:\\A\\a.exe", title: "a", minimized: false, attention: false })
+    rows.push(WinRow { hwnd: 2u64, exe: "C:\\B\\b.exe", title: "b", minimized: false, attention: false })
+    let order = ["C:\\B\\b.exe"]
+    let empty = Vec.new<str>()
+    let g = group_windows(rows, 0u64, empty.view_of(), order, empty.view_of())
+    assert g[0].exe == "C:\\B\\b.exe" && g[1].exe == "C:\\A\\a.exe"
+}
+
+test "taskband favorites blob yields embedded exe paths" {
+    let blob = Vec.new<u8>()
+    // arbitrary prefix
+    blob.push(0x40u8); blob.push(0x00u8); blob.push(0xFFu8)
+    let path = "C:\\Program Files\\App\\app.exe"
+    for c in path.chars() {
+        blob.push(c.to_u8())
+        blob.push(0u8)
+    }
+    blob.push(0u8); blob.push(0u8)
+    for c in "D:\\Tools\\t.exe".chars() { blob.push(c.to_u8()); blob.push(0u8) }
+    let paths = favorites_paths(blob.view_of())
+    assert paths.len() == 2u64
+    assert paths[0] == "C:\\Program Files\\App\\app.exe"
+    assert paths[1] == "D:\\Tools\\t.exe"
+    assert favorites_paths(Vec.new<u8>().view_of()).len() == 0u64
+    // truncated blob does not crash
+    let short = Vec.filled<u8>(3u64, 0x41u8)
+    assert favorites_paths(short.view_of()).len() == 0u64
+}
+
+test "button overflow shrinks spacing then shows overflow" {
+    let fit = fit_buttons(200, 3u64, 38i32, 8i32, 2i32)
+    assert fit.visible == 3u64 && !fit.overflow && fit.spacing == 8i32
+    let tight = fit_buttons(160, 4u64, 38i32, 8i32, 2i32)
+    assert !tight.overflow && tight.spacing < 8i32
+    let full = fit_buttons(150, 6u64, 38i32, 8i32, 2i32)
+    assert full.overflow && full.visible == 2u64
+    let tiny = fit_buttons(20, 5u64, 38i32, 8i32, 2i32)
+    assert tiny.overflow && tiny.visible == 1u64
+    assert fit_buttons(200, 0u64, 38i32, 8i32, 2i32).visible == 0u64
+}
+
+test "fullscreen classification" {
+    assert fullscreen_class("Progman") && fullscreen_class("WorkerW") && fullscreen_class("Shell_TrayWnd")
+    assert !fullscreen_class("Chrome_WidgetWin_1")
+    let mon = Rect { x: 0, y: 0, w: 1920, h: 1080 }
+    assert is_fullscreen_rect(Rect { x: 0, y: 0, w: 1920, h: 1080 }, mon, false)
+    assert !is_fullscreen_rect(Rect { x: 0, y: 0, w: 1920, h: 1080 }, mon, true)
+    assert !is_fullscreen_rect(Rect { x: 0, y: 100, w: 1920, h: 980 }, mon, false)
+    assert quns_fullscreen(3u32) && !quns_fullscreen(1u32)
+}
+
+test "hide mode state machine" {
+    assert bar_hidden(HideMode.Never, false, true, false) == false
+    assert bar_hidden(HideMode.Never, true, false, false) == true
+    assert bar_hidden(HideMode.Always, false, false, false) == true
+    assert bar_hidden(HideMode.Always, false, false, true) == false
+    assert bar_hidden(HideMode.WhenReaches, false, false, false) == false
+    assert bar_hidden(HideMode.WhenReaches, false, true, false) == true
+    assert bar_hidden(HideMode.WhenReaches, false, true, true) == false
+    assert hide_mode_of("always") is .Always && hide_mode_of("when_reaches") is .WhenReaches
+    assert hide_mode_of("nonsense") is .Never
+}
+
+test "work-area strip rectangles" {
+    let mon = Rect { x: 100, y: 50, w: 1920, h: 1080 }
+    let top = strip_rect(mon, true, 72i32)
+    assert top.x == 100 && top.y == 50 && top.w == 1920 && top.h == 72
+    let bottom = strip_rect(mon, false, 72i32)
+    assert bottom.y == 50 + 1080 - 72
+}
+
+test "flyout placement above or below the bar and clamped" {
+    let mon = Rect { x: 0, y: 0, w: 1920, h: 1080 }
+    let bar = Rect { x: 760, y: 1012, w: 400, h: 56 }
+    let f = place_flyout(bar, 360i32, 420i32, mon, Edge.Bottom, 10i32)
+    assert f.x == 780 && f.y == 1012 - 10 - 420
+    let ft = place_flyout(Rect { x: 760, y: 12, w: 400, h: 56 }, 360i32, 420i32, mon, Edge.Top, 10i32)
+    assert ft.y == 12 + 56 + 10
+    let left = place_flyout(Rect { x: 0, y: 1012, w: 200, h: 56 }, 360i32, 200i32, mon, Edge.Bottom, 10i32)
+    assert left.x == 4
+}
+
+test "slider maps pointer position to volume" {
+    assert slider_volume(0, 100i32) == 0
+    assert slider_volume(100, 100i32) == 100
+    assert slider_volume(50, 100i32) == 50
+    assert slider_volume(-20, 100i32) == 0
+    assert slider_volume(500, 100i32) == 100
+    assert slider_volume(10, 0i32) == 0
+    assert slider_volume(33, 200i32) == 17
+}
+
+test "menu item sets depend on target" {
+    let running = app_menu(false, true, false)
+    assert running.len() == 9u64
+    let pinned = app_menu(true, true, true)
+    assert pinned.len() == 8u64
+    assert pinned[3].label == "Unpin from bar"
+    for i in 0..pinned.len() { assert pinned[i].id != 9u32 }
+    let idle = app_menu(false, false, false)
+    assert idle.len() == 6u64
+    let bar = bar_menu()
+    assert bar.len() == 6u64 && bar[5].danger && bar[0].id == 20u32
+}

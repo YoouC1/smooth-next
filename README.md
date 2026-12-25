@@ -6,7 +6,7 @@ Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://githu
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.2.0, Milestone 2.** The Windows program is a real taskbar replacement: a glass bar painted with
+> **State: 0.3.0, Milestone 3.** The Windows program is a real taskbar replacement: a glass bar painted with
 > DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
 > closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
 > tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
@@ -23,7 +23,9 @@ It is one native program: no browser engine, no background service, no account.
 - **Tray** — notification-area icon with a context menu (show bar, restore taskbar, quit).
 - **Install / uninstall** — per-user copy in `%LOCALAPPDATA%\Programs\Smooth Next\smooth.exe`, Start Menu shortcut via `IShellLinkW`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SmoothNext` entry, Run-key autostart, clean removal and delayed self-deletion of the installed exe.
 
-Release size at Milestone 2: **398848 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
+Milestone 3 adds: corrected 12-field DirectComposition swap chain with `WS_EX_NOREDIRECTIONBITMAP` and per-pixel layered GDI fallback, gradient glass with shadow rings, rim and specular highlight, real app icons and window grouping, Taskband pin import, Start button and installed-apps list, glass flyouts (volume, calendar, network, power, Start), glass right-click menus, EN/ZH/PL strings, `config.toml`, fullscreen/auto-hide policies, work-area reservation, detached `--watch` guard with crash restart, event-driven idle loop and installer fixes. Known limits: the live bar is still one window on the primary monitor, and real Windows 11 DWM visuals have not been screenshot-verified (the verified screenshot is the Wine GDI fallback).
+
+Release size at Milestone 3: **578048 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
 
 ## Install (Windows 11, one line)
 

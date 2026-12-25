@@ -7,7 +7,7 @@ Package {
         windows: Link {
             c_sources: ["native/smooth_win.c"]
             c_flags: ["-std=c11", "-O2", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
-            libs: ["kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "dwmapi", "dcomp", "d2d1", "dwrite", "dxgi", "d3d11", "wininet", "uuid"]
+            libs: ["kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "dwmapi", "dcomp", "d2d1", "dwrite", "dxgi", "d3d11", "wininet", "uuid", "iphlpapi"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

@@ -127,6 +127,7 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
         defer keep(desc_w)
         defer keep(empty_w)
         let _ = SmoothC.make_shortcut(lnk_w.view_of(), exe_w.view_of(), desc_w.view_of(), empty_w.view_of())
+        let _ = SmoothC.shortcut_icon(lnk_w.view_of(), exe_w.view_of(), 0i32)
         // Installed apps entry.
         let key = wide(UNINSTALL_KEY)
         defer keep(key)
@@ -146,7 +147,11 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
         defer keep(run)
         defer keep(run_val)
         defer keep(auto)
-        let _ = SmoothC.reg_set(run.view_of(), run_val.view_of(), auto.view_of())
+        let approved_name = wide(RUN_VALUE)
+        defer keep(approved_name)
+        if SmoothC.startup_approved_disabled(approved_name.view_of()) == 0 {
+            let _ = SmoothC.reg_set(run.view_of(), run_val.view_of(), auto.view_of())
+        }
         // Launch the installed copy when we were started from somewhere else.
         if !same_path(from, to) {
             let args = wide("")
@@ -159,6 +164,21 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
     fn uninstall() -> bool {
         let _ = WindowOs.quit_running()
         SmoothC.sleep(200u32)
+        // Stop our detached guard/watch helpers so the installed exe can be replaced or removed.
+        let dd = data_dir()
+        if dd != "" {
+            let gp = win_join(dd, "guard.pid")
+            let wp = win_join(dd, "watch.pid")
+            let gtxt = try { std.sys.Fs.read_text(gp)? } catch { std.sys.IoError { .. } => std.text.show(0u32), std.Malformed => std.text.show(0u32) }
+            let wtxt = try { std.sys.Fs.read_text(wp)? } catch { std.sys.IoError { .. } => std.text.show(0u32), std.Malformed => std.text.show(0u32) }
+            let gpid = std.num.parse_u64(gtxt.trim()) ?? 0u64
+            let wpid = std.num.parse_u64(wtxt.trim()) ?? 0u64
+            if gpid > 0u64 && gpid <= 0xFFFFFFFFu64 { let _ = SmoothC.process_terminate(gpid.to_u32().to_i32()) }
+            if wpid > 0u64 && wpid <= 0xFFFFFFFFu64 { let _ = SmoothC.process_terminate(wpid.to_u32().to_i32()) }
+            let _ = try { if std.sys.Fs.exists(gp)? { std.sys.Fs.remove(gp)? }; true } catch { std.sys.IoError { .. } => false }
+            let _ = try { if std.sys.Fs.exists(wp)? { std.sys.Fs.remove(wp)? }; true } catch { std.sys.IoError { .. } => false }
+        }
+        SmoothC.sleep(300u32)
         let _ = TaskbarOs.show()
         let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
         let roaming = std.sys.Env.var("APPDATA") ?? ""
@@ -198,13 +218,16 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
                 SmoothC.sleep(100u32)
             }
         }
+        let dir_w = wide(dir)
+        defer keep(dir_w)
+        let _ = SmoothC.remove_dir_if_empty(dir_w.view_of())
         true
     }
 }
 
 /// Version string without the "Smooth Next " prefix.
 pub fn version_only() -> str {
-    "0.2.0"
+    "0.3.0"
 }
 
 priv fn reg_str(key: [u16], name: str, value: str) -> bool needs { smooth_next.SmoothC } {

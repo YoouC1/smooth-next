@@ -2,7 +2,7 @@
 namespace smooth_next
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, smooth_next.Kernel32, smooth_next.User32, smooth_next.Gdi32, smooth_next.Syms, smooth_next.TaskbarOs.Live, smooth_next.WindowOs.Live, smooth_next.CompositorOs.Live, smooth_next.InstallOs.Live } {
+    provide { std.sys.Host, smooth_next.SmoothC, smooth_next.Kernel32, smooth_next.User32, smooth_next.Gdi32, smooth_next.Syms, smooth_next.TaskbarOs.Live, smooth_next.WindowOs.Live, smooth_next.CompositorOs.Live, smooth_next.InstallOs.Live } {
         let cmd = parse_args(std.os.args())
         match cmd {
             .Version => {
@@ -30,6 +30,14 @@ pub fn main() -> u8 {
             },
             .Guard { pid: pid } => {
                 WindowOs.run_guard(pid)
+            },
+            .Watch { pid: pid } => {
+                WindowOs.run_watch(pid)
+            },
+            .Stats => {
+                let s = stats_line()
+                console_write(s)
+                0u8
             },
             .Install => {
                 if InstallOs.install() { 0u8 } else { 1u8 }

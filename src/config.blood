@@ -1,0 +1,280 @@
+/// Persistent settings: a small TOML subset at %LOCALAPPDATA%\Smooth Next\config.toml.
+/// Pure parsing and encoding; the live layer only reads, writes and watches the file.
+namespace smooth_next
+
+pub const DEFAULT_TINT: f32 = 0.62f32
+
+@derive(Show)
+pub struct Config {
+    // [general]
+    pub language: str = "auto",
+    pub replace_taskbar: bool = true,
+    // [look]
+    pub theme: str = "auto",
+    pub glass: str = "live",
+    pub tint: f32 = DEFAULT_TINT,
+    pub accent: str = "auto",
+    pub style: str = "springy",
+    pub speed: str = "normal",
+    // [bar]
+    pub edge: str = "bottom",
+    pub all_screens: bool = true,
+    pub hide: str = "never",
+    pub reserve_space: bool = true,
+    pub magnify: bool = true,
+    pub pins: Vec<str> = Vec.new<str>(),
+    pub hidden_apps: Vec<str> = Vec.new<str>(),
+    pub order: Vec<str> = Vec.new<str>()
+}
+
+pub fn config_default() -> Config {
+    Config {
+        language: "auto", replace_taskbar: true,
+        theme: "auto", glass: "live", tint: DEFAULT_TINT, accent: "auto", style: "springy", speed: "normal",
+        edge: "bottom", all_screens: true, hide: "never", reserve_space: true, magnify: true,
+        pins: Vec.new<str>(), hidden_apps: Vec.new<str>(), order: Vec.new<str>()
+    }
+}
+
+pub fn config_path(data_dir: str) -> str {
+    if data_dir == "" { return "" }
+    win_join(data_dir, "config.toml")
+}
+
+pub fn config_defaults_text() -> str {
+    config_encode(config_default())
+}
+
+pub fn config_encode(c: Config) -> str {
+    let s = "# Smooth Next settings\n[general]\n"
+    s.push("language = \"")
+    s.push(c.language)
+    s.push("\"\nreplace_taskbar = ")
+    s.push(if c.replace_taskbar { "true" } else { "false" })
+    s.push("\n\n[look]\ntheme = \"")
+    s.push(c.theme)
+    s.push("\"\nglass = \"")
+    s.push(c.glass)
+    s.push("\"\ntint = ")
+    s.push(std.text.show(c.tint))
+    s.push("\naccent = \"")
+    s.push(c.accent)
+    s.push("\"\nstyle = \"")
+    s.push(c.style)
+    s.push("\"\nspeed = \"")
+    s.push(c.speed)
+    s.push("\"\n\n[bar]\nedge = \"")
+    s.push(c.edge)
+    s.push("\"\nall_screens = ")
+    s.push(if c.all_screens { "true" } else { "false" })
+    s.push("\nhide = \"")
+    s.push(c.hide)
+    s.push("\"\nreserve_space = ")
+    s.push(if c.reserve_space { "true" } else { "false" })
+    s.push("\nmagnify = ")
+    s.push(if c.magnify { "true" } else { "false" })
+    s.push("\npins = ")
+    push_array(mut s, c.pins)
+    s.push("\nhidden_apps = ")
+    push_array(mut s, c.hidden_apps)
+    s.push("\norder = ")
+    push_array(mut s, c.order)
+    s.push("\n")
+    s
+}
+
+priv fn push_array(mut s: str, items: [str]) {
+    s.push("[")
+    for i in 0..items.len() {
+        if i > 0u64 { s.push(", ") }
+        s.push("\"")
+        s.push(items[i])
+        s.push("\"")
+    }
+    s.push("]")
+}
+
+/// Parse a TOML subset. Returns None when a line is malformed (the caller then
+/// keeps a copy of the broken file and uses defaults). Unknown keys are ignored.
+pub fn config_parse(text: str) -> Option<Config> {
+    let c = config_default()
+    let lines = text.lines()
+    let section = ""
+    for i in 0..lines.len() {
+        let raw = lines[i].trim()
+        if raw == "" || raw.starts_with("#") { continue }
+        if raw.starts_with("[") {
+            if !raw.ends_with("]") || raw.len() < 3u64 { return Option.None }
+            section = raw[1u64..raw.len() - 1u64].trim().clone()
+            if section != "general" && section != "look" && section != "bar" { section = "unknown" }
+            continue
+        }
+        let eq_at = raw.find("=") ?? raw.len()
+        if eq_at >= raw.len() { return Option.None }
+        let key = raw[0u64..eq_at].trim().clone()
+        let val = raw[eq_at + 1u64..raw.len()].trim().clone()
+        if key == "" || val == "" { return Option.None }
+        if !apply(mut c, section, key, val) { return Option.None }
+    }
+    Option.Some(c)
+}
+
+priv fn parse_bool(v: str) -> Option<bool> {
+    if v == "true" { Option.Some(true) } else {
+        if v == "false" { Option.Some(false) } else { Option.None }
+    }
+}
+
+priv fn unquote(v: str) -> Option<str> {
+    if v.len() < 2u64 || !v.starts_with("\"") || !v.ends_with("\"") { return Option.None }
+    Option.Some(v[1u64..v.len() - 1u64].clone())
+}
+
+priv fn parse_list(v: str) -> Option<Vec<str>> {
+    let t = v.trim()
+    if !t.starts_with("[") || !t.ends_with("]") { return Option.None }
+    let out = Vec.new<str>()
+    let inner = t[1u64..t.len() - 1u64].trim()
+    if inner == "" { return Option.Some(out) }
+    let parts = inner.split(",")
+    for i in 0..parts.len() {
+        let p = parts[i].trim()
+        let q = unquote(p)
+        if q is .Some(s) { out.push(s) } else { return Option.None }
+    }
+    Option.Some(out)
+}
+
+priv fn apply(mut c: Config, section: str, key: str, val: str) -> bool {
+    if section == "general" {
+        if key == "language" {
+            if unquote(val) is .Some(s) { c.language = s; return true } else { return false }
+            return true
+        }
+        if key == "replace_taskbar" {
+            if parse_bool(val) is .Some(b) { c.replace_taskbar = b; return true } else { return false }
+        }
+        return true
+    }
+    if section == "look" {
+        if key == "theme" {
+            if unquote(val) is .Some(s) { c.theme = s; return true } else { return false }
+        }
+        if key == "glass" {
+            if unquote(val) is .Some(s) { c.glass = s; return true } else { return false }
+        }
+        if key == "accent" {
+            if unquote(val) is .Some(s) { c.accent = s; return true } else { return false }
+        }
+        if key == "style" {
+            if unquote(val) is .Some(s) { c.style = s; return true } else { return false }
+        }
+        if key == "speed" {
+            if unquote(val) is .Some(s) { c.speed = s; return true } else { return false }
+        }
+        if key == "tint" {
+            let n = std.num.parse_f64(val) ?? 2.0f64
+            if n < 0.0f64 || n > 1.0f64 { return false }
+            c.tint = n.to_f32()
+            return true
+        }
+        return true
+    }
+    if section == "bar" {
+        if key == "edge" {
+            if unquote(val) is .Some(s) { c.edge = s; return true } else { return false }
+        }
+        if key == "hide" {
+            if unquote(val) is .Some(s) { c.hide = s; return true } else { return false }
+        }
+        if key == "all_screens" {
+            if parse_bool(val) is .Some(b) { c.all_screens = b; return true } else { return false }
+        }
+        if key == "reserve_space" {
+            if parse_bool(val) is .Some(b) { c.reserve_space = b; return true } else { return false }
+        }
+        if key == "magnify" {
+            if parse_bool(val) is .Some(b) { c.magnify = b; return true } else { return false }
+        }
+        if key == "pins" {
+            if parse_list(val) is .Some(v) { c.pins = v; return true } else { return false }
+        }
+        if key == "hidden_apps" {
+            if parse_list(val) is .Some(v) { c.hidden_apps = v; return true } else { return false }
+        }
+        if key == "order" {
+            if parse_list(val) is .Some(v) { c.order = v; return true } else { return false }
+        }
+        return true
+    }
+    true
+}
+
+/// Effective edge ("top" or "bottom"), tolerating unknown values.
+pub fn config_edge(c: Config) -> Edge {
+    if c.edge == "top" { Edge.Top } else { Edge.Bottom }
+}
+
+pub fn config_is_dark(c: Config, system_light: bool) -> bool {
+    if c.theme == "dark" { return true }
+    if c.theme == "light" { return false }
+    !system_light
+}
+
+pub fn config_locale(c: Config, system_locale: u8) -> u8 {
+    if c.language == "zh" { return LOCALE_ZH }
+    if c.language == "pl" { return LOCALE_PL }
+    if c.language == "en" { return LOCALE_EN }
+    system_locale
+}
+
+test "config defaults encode and parse back" {
+    let c = config_default()
+    let t = config_encode(c)
+    let p = config_parse(t)
+    if p is .Some(q) {
+        assert q.edge == "bottom" && q.theme == "auto" && q.glass == "live"
+        assert q.replace_taskbar && q.all_screens && q.reserve_space && q.magnify
+        assert q.tint == DEFAULT_TINT
+        assert q.pins.len() == 0u64
+    } else { assert false }
+}
+
+test "config parses every section and lists" {
+    let text = "[general]\nlanguage = \"pl\"\nreplace_taskbar = false\n\n[look]\ntheme = \"light\"\nglass = \"solid\"\ntint = 0.45\naccent = \"#ff8800\"\nstyle = \"calm\"\nspeed = \"snappy\"\n\n[bar]\nedge = \"top\"\nall_screens = false\nhide = \"always\"\nreserve_space = false\nmagnify = false\npins = [\"C:\\A\\a.exe\", \"C:\\B\\b.exe\"]\nhidden_apps = []\norder = [\"C:\\\\A\\\\a.exe\"]\n"
+    let p = config_parse(text)
+    if p is .Some(c) {
+        assert c.language == "pl" && !c.replace_taskbar
+        assert c.theme == "light" && c.glass == "solid" && c.accent == "#ff8800"
+        assert c.style == "calm" && c.speed == "snappy"
+        assert (c.tint - 0.45f32).abs() < 1.0e-5f32
+        assert c.edge == "top" && !c.all_screens && c.hide == "always" && !c.reserve_space && !c.magnify
+        assert c.pins.len() == 2u64 && c.pins[1] == "C:\\B\\b.exe"
+        assert c.hidden_apps.len() == 0u64 && c.order.len() == 1u64
+    } else { assert false }
+}
+
+test "unknown keys and sections are ignored" {
+    let text = "[general]\nfuture_setting = \"x\"\n[unknown]\na = true\n[look]\ntheme = \"dark\"\n"
+    let p = config_parse(text)
+    if p is .Some(c) { assert c.theme == "dark" } else { assert false }
+}
+
+test "broken config lines are rejected" {
+    assert config_parse("[look]\ntheme = dark\n").is_none()
+    assert config_parse("[look\ntheme = \"dark\"\n").is_none()
+    assert config_parse("just words\n").is_none()
+    assert config_parse("[look]\ntint = 2.5\n").is_none()
+    assert config_parse("[bar]\npins = [1, 2]\n").is_none()
+}
+
+test "config helpers map theme and language" {
+    let c = config_default()
+    assert config_is_dark(c, true) == false
+    assert config_is_dark(c, false) == true
+    let d = Config { theme: "dark", language: "zh", ..config_default() }
+    assert config_is_dark(d, true)
+    assert config_locale(d, LOCALE_PL) == LOCALE_ZH
+    assert config_locale(config_default(), LOCALE_PL) == LOCALE_PL
+    assert config_edge(Config { edge: "top", ..config_default() }) is .Top
+}

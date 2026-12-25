@@ -73,13 +73,24 @@ extern service SmoothC {
     fn gfx_detach(hwnd: u64) = "sn_gfx_detach";
     fn gdi_present(hwnd: u64, dl: [u8]) = "sn_gdi_present";
     fn win_glass(hwnd: u64, dark: i32) = "sn_win_glass";
+    fn set_window_dark(hwnd: u64, dark: i32) = "sn_set_window_dark";
     fn windows_refresh() -> i32 = "sn_windows_refresh";
     fn window_hwnd(i: i32) -> u64 = "sn_window_hwnd";
     fn window_title(i: i32, buf: [u16]) -> u64 = "sn_window_title";
+    fn window_exe(i: i32, buf: [u16]) -> u64 = "sn_window_exe";
+    fn window_pid(i: i32) -> i32 = "sn_window_pid";
     fn window_minimized(i: i32) -> i32 = "sn_window_minimized";
     fn window_activate(i: i32) = "sn_window_activate";
+    fn window_focus_hwnd(h: u64) = "sn_window_focus_hwnd";
+    fn window_close_hwnd(h: u64) = "sn_window_close_hwnd";
+    fn window_close_pid(pid: i32) -> i32 = "sn_window_close_pid";
+    fn process_terminate(pid: i32) -> i32 = "sn_process_terminate";
+    fn foreground() -> u64 = "sn_foreground";
     fn window_icon(i: i32) -> u64 = "sn_window_icon";
     fn shell_launch(@ptr target: [u16]) = "sn_shell_launch";
+    fn shell_execute(@ptr verb: [u16], @ptr target: [u16], @ptr args: [u16]) = "sn_shell_execute";
+    fn open_uri(@ptr target: [u16]) -> i32 = "sn_open_uri";
+    fn open_file_location(@ptr path: [u16]) -> i32 = "sn_open_file_location";
     fn tray_add(hwnd: u64, callback: u32, @ptr tip: [u16]) -> i32 = "sn_tray_add";
     fn tray_remove() -> i32 = "sn_tray_remove";
     fn tray_menu(hwnd: u64) -> i32 = "sn_tray_menu";
@@ -88,27 +99,71 @@ extern service SmoothC {
     fn bar_at(i: i32) -> u64 = "sn_bar_at";
     fn show_bar(h: u64, show: i32) = "sn_show_bar";
     fn bar_visible(h: u64) -> i32 = "sn_bar_visible";
+    fn strip_set(hwnd: u64, edge: i32, size: i32, reserve: i32) -> i32 = "sn_strip_set";
+    fn strip_remove(hwnd: u64) -> i32 = "sn_strip_remove";
+    fn taskbar_settle(edge: i32, size: i32) -> i32 = "sn_taskbar_settle";
     fn single_instance() -> i32 = "sn_single_instance";
     fn instance_running() -> i32 = "sn_instance_running";
     fn pid() -> i32 = "sn_pid";
     fn sleep(ms: u32) = "sn_sleep";
     fn wait_exit(pid: i32) -> i32 = "sn_wait_exit";
+    fn wait_exit_code(pid: i32) -> i32 = "sn_wait_exit_code";
+    fn process_lived_ms(pid: i32) -> i32 = "sn_process_lived_ms";
     fn proc_alive(pid: i32) -> i32 = "sn_proc_alive";
     fn spawn(@ptr path: [u16], @ptr args: [u16], hidden: i32) -> i32 = "sn_spawn";
+    fn spawn_detached(@ptr path: [u16], @ptr args: [u16]) -> i32 = "sn_spawn_detached";
     fn shell_cmd(@ptr line: [u16]) -> i32 = "sn_shell_cmd";
     fn make_shortcut(@ptr lnk: [u16], @ptr target: [u16], @ptr desc: [u16], @ptr args: [u16]) -> i32 = "sn_make_shortcut";
+    fn shortcut_icon(@ptr lnk: [u16], @ptr icon: [u16], idx: i32) -> i32 = "sn_shortcut_icon";
     fn reg_set(@ptr subkey: [u16], @ptr name: [u16], @ptr value: [u16]) -> i32 = "sn_reg_set";
     fn reg_set_u32(@ptr subkey: [u16], @ptr name: [u16], value: u32) -> i32 = "sn_reg_set_u32";
     fn reg_delete(@ptr subkey: [u16], @ptr name: [u16]) -> i32 = "sn_reg_delete";
     fn reg_delete_tree(@ptr subkey: [u16]) -> i32 = "sn_reg_delete_tree";
+    fn reg_dword(@ptr subkey: [u16], @ptr name: [u16], fallback: u32) -> u32 = "sn_reg_dword";
+    fn reg_binary(@ptr subkey: [u16], @ptr name: [u16], @ptr buf: [u8], cap: u32) -> i32 = "sn_reg_binary";
+    fn apps_light_theme() -> i32 = "sn_apps_light_theme";
+    fn transparency_enabled() -> i32 = "sn_transparency_enabled";
+    fn colorization() -> u32 = "sn_colorization";
+    fn startup_approved_disabled(@ptr name: [u16]) -> i32 = "sn_startup_approved_disabled";
+    fn remove_dir_if_empty(@ptr path: [u16]) -> i32 = "sn_remove_dir_if_empty";
     fn audio_state() -> i32 = "sn_audio_state_packed";
     fn audio_set(pct: i32, muted: i32) -> i32 = "sn_audio_set";
+    fn audio_set_hwnd(hwnd: u64) = "sn_audio_set_hwnd";
     fn net_state() -> i32 = "sn_net_state";
+    fn net_flags() -> i32 = "sn_net_flags";
+    fn net_name(buf: [u16]) -> u64 = "sn_net_name";
+    fn net_refresh() -> u64 = "sn_net_refresh";
     fn power_state() -> i32 = "sn_power_packed";
     fn dpi(hwnd: u64) -> i32 = "sn_dpi";
     fn monitor(hwnd: u64) -> u64 = "sn_monitor_packed";
     fn cursor_client(hwnd: u64) -> u64 = "sn_cursor_client";
+    fn cursor_edge(edge: i32, zone: i32) -> i32 = "sn_cursor_edge";
     fn locale(buf: [u16]) -> i32 = "sn_locale";
+    fn monitors_refresh() -> i32 = "sn_monitors_refresh";
+    fn monitor_count() -> i32 = "sn_monitor_count";
+    fn monitor_l(i: i32) -> i64 = "sn_monitor_l";
+    fn monitor_t(i: i32) -> i64 = "sn_monitor_t";
+    fn monitor_r(i: i32) -> i64 = "sn_monitor_r";
+    fn monitor_b(i: i32) -> i64 = "sn_monitor_b";
+    fn monitor_wl(i: i32) -> i64 = "sn_monitor_wl";
+    fn monitor_wt(i: i32) -> i64 = "sn_monitor_wt";
+    fn monitor_wr(i: i32) -> i64 = "sn_monitor_wr";
+    fn monitor_wb(i: i32) -> i64 = "sn_monitor_wb";
+    fn monitor_dpi(i: i32) -> i32 = "sn_monitor_dpi";
+    fn primary_index() -> i32 = "sn_primary_index";
+    fn fullscreen_monitor() -> i32 = "sn_fullscreen_monitor";
+    fn shell_hook(hwnd: u64) -> i32 = "sn_shell_hook";
+    fn shell_msg() -> i32 = "sn_shell_msg";
+    fn shell_unhook(hwnd: u64) = "sn_shell_unhook";
+    fn win_event_hook(hwnd: u64) -> i32 = "sn_win_event_hook";
+    fn win_event_unhook() = "sn_win_event_unhook";
+    fn track_leave(hwnd: u64) -> i32 = "sn_track_leave";
+    fn animations_enabled() -> i32 = "sn_animations_enabled";
+    fn start_apps_refresh() -> i32 = "sn_start_apps_refresh";
+    fn start_app_name(i: i32, buf: [u16]) -> i32 = "sn_start_app_name";
+    fn start_app_target(i: i32, buf: [u16]) -> i32 = "sn_start_app_target";
+    fn stats_packed() -> u64 = "sn_stats_packed";
+    fn running_wine() -> i32 = "sn_running_wine";
 }
 
 extern service User32 {
@@ -181,6 +236,13 @@ pub const WS_POPUP: u32 = 0x80000000u32
 pub const WS_EX_TOPMOST: u32 = 0x00000008u32
 pub const WS_EX_TOOLWINDOW: u32 = 0x00000080u32
 pub const WS_EX_NOACTIVATE: u32 = 0x08000000u32
+pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x00200000u32
+pub const WS_EX_LAYERED: u32 = 0x00080000u32
+pub const WM_MOUSELEAVE: u32 = 0x02A3u32
+pub const WM_POWERBROADCAST: u32 = 0x0218u32
+pub const WM_SETTINGCHANGE: u32 = 0x001Au32
+pub const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320u32
+pub const WM_CAPTURECHANGED: u32 = 0x0215u32
 pub const CS_HREDRAW_VREDRAW: u32 = 0x0003u32
 pub const SW_SHOWNOACTIVATE: i32 = 4
 pub const SW_SHOW: i32 = 5
@@ -290,45 +352,41 @@ fn wndproc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 {
         if msg == WM_PAINT {
             let _ = User32.validate_rect(hwnd, 0u64)
             SmoothC.event_push(WM_PAINT.to_u64(), 0u64, 0u64, 0u64)
-            0i64
-        } else {
-            if msg == WM_CLOSE {
-                SmoothC.event_push(WM_CLOSE.to_u64(), 0u64, 0u64, 0u64)
-                0i64
-            } else {
-                if msg == WM_DESTROY {
-                    User32.post_quit(0)
-                    0i64
-                } else {
-                    if msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL {
-                        SmoothC.event_push(msg.to_u64(), wp, lp.to_u64(), 0u64)
-                        0i64
-                    } else {
-                        if msg == WM_TIMER {
-                            SmoothC.event_push(WM_TIMER.to_u64(), wp, 0u64, 0u64)
-                            0i64
-                        } else {
-                            if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SHOW_BAR {
-                                SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
-                                0i64
-                            } else {
-                                if msg == TRAY_CALLBACK {
-                                    SmoothC.event_push(TRAY_CALLBACK.to_u64(), wp, lp.to_u64(), 0u64)
-                                    0i64
-                                } else {
-                                    if msg >= 0xC000u32 {
-                                        SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
-                                        0i64
-                                    } else {
-                                        User32.def_proc(hwnd, msg, wp, lp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            return 0i64
         }
+        if msg == WM_CLOSE {
+            SmoothC.event_push(WM_CLOSE.to_u64(), 0u64, 0u64, 0u64)
+            return 0i64
+        }
+        if msg == WM_DESTROY {
+            User32.post_quit(0)
+            return 0i64
+        }
+        if msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL || msg == WM_RBUTTONUP || msg == WM_MOUSELEAVE {
+            SmoothC.event_push(msg.to_u64(), wp, lp.to_u64(), 0u64)
+            return 0i64
+        }
+        if msg == WM_TIMER {
+            SmoothC.event_push(WM_TIMER.to_u64(), wp, 0u64, 0u64)
+            return 0i64
+        }
+        if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SHOW_BAR || msg == WM_POWERBROADCAST || msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == 0x8007u32 || msg == 0x8008u32 || msg == 0x8009u32 {
+            SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
+            return 0i64
+        }
+        if msg == TRAY_CALLBACK {
+            SmoothC.event_push(TRAY_CALLBACK.to_u64(), wp, lp.to_u64(), 0u64)
+            return 0i64
+        }
+        if SmoothC.shell_msg() != 0i32 && msg == SmoothC.shell_msg().to_u32() {
+            SmoothC.event_push(0x9001u64, wp, lp.to_u64(), 0u64)
+            return 0i64
+        }
+        if msg >= 0xC000u32 {
+            SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
+            return 0i64
+        }
+        User32.def_proc(hwnd, msg, wp, lp)
     }
 }
 
@@ -421,48 +479,191 @@ pub fn taskbar_cover_again() -> bool needs { smooth_next.SmoothC, std.sys.Env, s
 
 // ---------------------------------------------------------------- snapshot / live loop helpers
 
-fn decode_monitor(p: u64) -> (i32, i32, i32, i32) {
-    let left = ((p & 0xFFFFu64).to_i64() - 32768i64).to_i32()
-    let top = (((p >> 16u32) & 0xFFFFu64).to_i64() - 32768i64).to_i32()
-    let right = (((p >> 32u32) & 0xFFFFu64).to_i64() - 32768i64).to_i32()
-    let bottom = (((p >> 48u32) & 0xFFFFu64).to_i64() - 32768i64).to_i32()
-    (left, top, right, bottom)
+pub fn stats_line() -> str needs { smooth_next.SmoothC } {
+    let p = SmoothC.stats_packed()
+    let s = "Smooth Next 0.3.0 stats: wakeups="
+    s.push(std.text.show(p >> 32u32))
+    s.push(" repaints=")
+    s.push(std.text.show(p & 0xFFFFFFFFu64))
+    s.push("\n")
+    s
 }
 
-fn signed16(v: i64) -> i32 {
-    let lo = v & 0xFFFFi64
-    if lo >= 32768i64 { (lo - 65536i64).to_i32() } else { lo.to_i32() }
+pub fn is_explorer_path(exe: str) -> bool {
+    lower_key(exe).ends_with("explorer.exe")
 }
 
-fn refresh_apps() -> Vec<AppItem> needs { smooth_next.SmoothC } {
-    let out = Vec.new<AppItem>()
+fn default_pins() -> Vec<str> {
+    let out = Vec.new<str>()
+    let ps = pinned_apps()
+    for i in 0..ps.len() { out.push(ps[i].1.clone()) }
+    out
+}
+
+fn slurp_favorites() -> Vec<str> needs { smooth_next.SmoothC } {
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband")
+    let val = wide("Favorites")
+    let buf = Vec.filled<u8>(16384u64, 0u8)
+    defer keep(key)
+    defer keep(val)
+    defer keep(buf)
+    let n = SmoothC.reg_binary(key.view_of(), val.view_of(), buf.view_of(), 16384u32)
+    if n <= 0i32 { return Vec.new<str>() }
+    let b = Vec.new<u8>()
+    for i in 0..n.to_u64() {
+        if i < buf.len() { b.push(buf[i]) }
+    }
+    favorites_paths(b.view_of())
+}
+
+fn effective_pins(cfg: Config) -> Vec<str> needs { smooth_next.SmoothC } {
+    let out = Vec.new<str>()
+    if cfg.pins.len() > 0u64 {
+        for i in 0..cfg.pins.len() { out.push(cfg.pins[i].clone()) }
+        return out
+    }
+    let fav = slurp_favorites()
+    if fav.len() > 0u64 { return fav }
+    default_pins()
+}
+
+fn load_config() -> Config needs { std.sys.Fs, std.sys.Env } {
+    let d = data_dir()
+    if d == "" { return config_default() }
+    let p = config_path(d)
+    if p == "" { return config_default() }
+    let ex = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+    if !ex {
+        let _ = try {
+            std.sys.Fs.make_dir_all(d)?
+            std.sys.Fs.write(p, std.bytes.of_str(config_defaults_text()))?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        return config_default()
+    }
+    let text = try { std.sys.Fs.read_text(p)? } catch { std.sys.IoError { .. } => config_defaults_text(), std.Malformed => config_defaults_text() }
+    if text == "" { return config_default() }
+    match config_parse(text) {
+        .Some(c) => c,
+        .None => {
+            let bp = win_join(d, "config.broken.toml")
+            let _ = try { std.sys.Fs.write(bp, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+            let _ = try { std.sys.Fs.write(p, std.bytes.of_str(config_defaults_text()))?; true } catch { std.sys.IoError { .. } => false }
+            config_default()
+        }
+    }
+}
+
+fn save_config(cfg: Config) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let d = data_dir()
+    if d == "" { return false }
+    let p = config_path(d)
+    let ok = try {
+        std.sys.Fs.make_dir_all(d)?
+        std.sys.Fs.write(p, std.bytes.of_str(config_encode(cfg)))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    ok
+}
+
+fn accent_for(cfg: Config) -> Option<Color> needs { std.sys.Env, smooth_next.SmoothC } {
+    let e = std.sys.Env.var("SMOOTH_NEXT_ACCENT") ?? ""
+    if e != "" {
+        if parse_hex(e) is .Some(c) { return Option.Some(vivid(c)) }
+    }
+    if cfg.accent != "auto" {
+        if parse_hex(cfg.accent) is .Some(c) { return Option.Some(vivid(c)) }
+    }
+    Option.Some(vivid(rgb(SmoothC.colorization() & 0x00FFFFFFu32)))
+}
+
+fn edge_choice(cfg: Config) -> Edge needs { std.sys.Env } {
+    let e = std.sys.Env.var("SMOOTH_NEXT_EDGE") ?? ""
+    if e == "top" { return Edge.Top }
+    if e == "bottom" { return Edge.Bottom }
+    config_edge(cfg)
+}
+
+fn hide_choice(cfg: Config) -> HideMode needs { std.sys.Env } {
+    let e = std.sys.Env.var("SMOOTH_NEXT_HIDE") ?? ""
+    if e != "" { return hide_mode_of(e) }
+    hide_mode_of(cfg.hide)
+}
+
+fn motion_for(cfg: Config) -> Motion needs { smooth_next.SmoothC } {
+    let style = if cfg.style == "calm" { Style.Calm } else { Style.Springy }
+    let speed = if cfg.speed == "snappy" { Speed.Snappy } else {
+        if cfg.speed == "relaxed" { Speed.Relaxed } else { Speed.Normal }
+    }
+    let reduced = SmoothC.animations_enabled() == 0
+    let base = Motion.new()
+    Motion { style: style, speed: speed, reduced: reduced, ..base }
+}
+
+fn system_locale() -> u8 needs { smooth_next.SmoothC, std.sys.Env } {
+    let lbuf = Vec.filled<u16>(64u64, 0u16)
+    defer keep(lbuf)
+    let ln = SmoothC.locale(lbuf.view_of())
+    if ln > 0i32 { return locale_from_tag(from_wide(lbuf)) }
+    locale_from_tag(std.sys.Env.var("LANG") ?? "en")
+}
+
+fn primary_mon() -> Rect needs { smooth_next.SmoothC } {
+    let _ = SmoothC.monitors_refresh()
+    let i = SmoothC.primary_index()
+    let l = SmoothC.monitor_l(i).to_i32()
+    let t = SmoothC.monitor_t(i).to_i32()
+    let r = SmoothC.monitor_r(i).to_i32()
+    let b = SmoothC.monitor_b(i).to_i32()
+    Rect { x: l, y: t, w: r - l, h: b - t }
+}
+
+fn build_rows(attn: [u64]) -> Vec<WinRow> needs { smooth_next.SmoothC } {
+    let out = Vec.new<WinRow>()
     let n = SmoothC.windows_refresh()
     for i in 0..n {
-        let buf = Vec.filled<u16>(256u64, 0u16)
-        let _ = SmoothC.window_title(i, buf.view_of())
-        let title = from_wide(buf)
-        if title != "" {
-            out.push(AppItem {
-                hwnd: SmoothC.window_hwnd(i),
-                icon: SmoothC.window_icon(i),
-                minimized: SmoothC.window_minimized(i) != 0,
-                initial: initial(title),
-                title: title
-            })
-        }
+        let tbuf = Vec.filled<u16>(256u64, 0u16)
+        let ebuf = Vec.filled<u16>(520u64, 0u16)
+        defer keep(tbuf)
+        defer keep(ebuf)
+        let _ = SmoothC.window_title(i, tbuf.view_of())
+        let _ = SmoothC.window_exe(i, ebuf.view_of())
+        let title = from_wide(tbuf)
+        let exe = from_wide(ebuf)
+        if title == "" || exe == "" { continue }
+        let hwnd = SmoothC.window_hwnd(i)
+        let a = false
+        for j in 0..attn.len() { if attn[j] == hwnd { a = true } }
+        out.push(WinRow {
+            hwnd: hwnd, exe: exe, title: title, minimized: SmoothC.window_minimized(i) != 0,
+            attention: a, icon: SmoothC.window_icon(i), pid: SmoothC.window_pid(i)
+        })
     }
     out
 }
 
-/// Fill the time-varying fields of a snapshot from the OS.
-priv fn refresh_snapshot(move snap: Snapshot, hwnd: u64) -> Snapshot needs { smooth_next.SmoothC, smooth_next.Kernel32, std.sys.Env } {
-    let lbuf = Vec.filled<u16>(64u64, 0u16)
-    let ln = SmoothC.locale(lbuf.view_of())
-    let loc = if ln > 0i32 { locale_from_tag(from_wide(lbuf)) } else { locale_from_tag(std.sys.Env.var("LANG") ?? "en") }
+fn build_apps(groups: Vec<AppGroup>, rows: [WinRow]) -> Vec<AppItem> {
+    let out = Vec.new<AppItem>()
+    for i in 0..groups.len() {
+        let g = groups[i]
+        let icon = 0u64
+        for j in 0..rows.len() {
+            if lower_key(rows[j].exe) == g.key { icon = rows[j].icon; break }
+        }
+        let label = if g.title != "" { g.title.clone() } else { file_stem(g.exe) }
+        out.push(AppItem {
+            hwnd: g.hwnd, icon: icon, minimized: g.minimized, title: g.title.clone(),
+            initial: initial(label), count: g.count, active: g.active, attention: g.attention, pinned: g.pinned
+        })
+    }
+    out
+}
+
+fn refresh_status(mut snap: Snapshot) needs { smooth_next.SmoothC, smooth_next.Kernel32 } {
     let st = SystemTime { year: 2026u16, month: 1u16, day_of_week: 0u16, day: 1u16, hour: 0u16, minute: 0u16, second: 0u16, ms: 0u16 }
     Kernel32.get_local_time(mut st)
     snap.time = clock_hm(st.hour.to_u32(), st.minute.to_u32())
-    snap.date = date_label(loc, st.year.to_u32(), st.month.to_u32(), st.day.to_u32(), st.day_of_week.to_u32())
+    snap.date = date_label(snap.locale, st.year.to_u32(), st.month.to_u32(), st.day.to_u32(), st.day_of_week.to_u32())
     let a = SmoothC.audio_state()
     if a != 0 {
         snap.volume = (a & 0xFF) - 1
@@ -483,48 +684,93 @@ priv fn refresh_snapshot(move snap: Snapshot, hwnd: u64) -> Snapshot needs { smo
         snap.power_battery = false
         snap.power_charging = false
     }
-    snap.apps = refresh_apps()
-    let _ = hwnd
-    snap
 }
 
-priv fn base_snapshot(dpi: u32, trial: bool) -> Snapshot needs { std.sys.Env } {
-    let accent: Option<Color> = match std.sys.Env.var("SMOOTH_NEXT_ACCENT") {
-        .Some(s) => match parse_hex(s) {
-            .Some(c) => Option.Some(vivid(c)),
-            .None => Option.None
-        },
-        .None => Option.None
-    }
-    let light = (std.sys.Env.var("SMOOTH_NEXT_LIGHT") ?? "") == "1"
+fn base_snapshot(dpi: u32, trial: bool, cfg: Config, dark: bool, accent: Option<Color>, transparent: bool, locale: u8) -> Snapshot {
     Snapshot {
         dpi: dpi, trial: trial, time: "", date: "",
         volume: 0, muted: false, online: false,
         power_pct: -1, power_battery: false, power_charging: false,
         apps: Vec.new<AppItem>(), hover_key: 0u32, hover_t: 0.0f32, press_t: 0.0f32, appear: 1.0f32,
-        accent: accent, light: light
+        accent: accent, light: !dark, tint: cfg.tint, transparent: transparent, locale: locale
     }
 }
 
-fn edge_setting() -> Edge needs { std.sys.Env } {
-    if (std.sys.Env.var("SMOOTH_NEXT_EDGE") ?? "") == "top" { Edge.Top } else { Edge.Bottom }
+struct SceneGeom {
+    bar_w: i32,
+    bar_h: i32,
+    win_x: i32,
+    win_y: i32,
+    win_w: i32,
+    win_h: i32,
+    bar_oy: i32,
+    fly_y: i32,
+    fly_h: i32
 }
 
-/// Window rectangle from the primary monitor's work area.
-priv fn window_rect(hwnd: u64, dpi: u32, edge: Edge) -> Rect needs { smooth_next.SmoothC } {
-    let (ml, mt, mr, mb) = decode_monitor(SmoothC.monitor(hwnd))
-    let ww = mr - ml
-    let wh = mb - mt
-    let r = bar_rect(ww, wh, dpi, edge)
-    Rect { x: r.x + ml, y: r.y + mt, w: r.w, h: r.h }
+fn scene_geom(edge: Edge, dpi: u32, mon: Rect, apps_n: u64, has_power: bool, flyout: u32, fh: i32) -> SceneGeom {
+    let cap = bar_rect(mon.w, mon.h, dpi, edge)
+    let bw0 = bar_content_width(dpi, apps_n, has_power)
+    let bw = if bw0 > cap.w * 3 { cap.w * 3 } else { bw0 }
+    let bh = cap.h
+    let m = scale_dpi(BAR_MARGIN, dpi)
+    let bar = centered_bar_rect(mon, bw, bh, m, edge)
+    let gap = scale_dpi(8, dpi)
+    let fly_h = if flyout != 0u32 { fh } else { 0i32 }
+    let total_h = bh + (if fly_h > 0i32 { gap } else { 0i32 }) + fly_h
+    let bar_oy = if fly_h > 0i32 { if edge is .Top { 0i32 } else { fly_h + gap } } else { 0i32 }
+    let fly_rect = if fly_h > 0i32 { place_flyout(bar, bw, fly_h, mon, edge, gap) } else { Rect { x: bar.x, y: bar.y, w: bw, h: 0 } }
+    let win_y = if edge is .Top { bar.y } else { bar.y - (if fly_h > 0i32 { fly_h + gap } else { 0i32 }) }
+    let fly_y = if fly_h > 0i32 { fly_rect.y - win_y } else { 0i32 }
+    SceneGeom {
+        bar_w: bw, bar_h: bh, win_x: bar.x, win_y: win_y, win_w: bw,
+        win_h: total_h, bar_oy: bar_oy, fly_y: fly_y, fly_h: fly_h
+    }
 }
 
-priv fn present(hwnd: u64, dl: DisplayList, gfx_ok: bool) -> bool needs { smooth_next.SmoothC } {
+fn signed16(v: i64) -> i32 {
+    let lo = v & 0xFFFFi64
+    if lo >= 32768i64 { (lo - 65536i64).to_i32() } else { lo.to_i32() }
+}
+
+fn pt_of(lp: i64) -> (i32, i32) {
+    (signed16(lp), signed16(lp >> 16i64))
+}
+
+fn present(hwnd: u64, dl: DisplayList, gfx_ok: bool) -> bool needs { smooth_next.SmoothC } {
     if gfx_ok {
         if SmoothC.gfx_present(hwnd, dl.view()) != 0 { return true }
     }
     SmoothC.gdi_present(hwnd, dl.view())
     false
+}
+
+fn make_fly_data(snap: Snapshot, menu_items: Vec<MenuItem>, app_names: Vec<str>, cal_year: u32, cal_month: u32, cal_today: u32, appear: f32) -> FlyoutData needs { smooth_next.SmoothC } {
+    let flags = SmoothC.net_flags()
+    let wbuf = Vec.filled<u16>(128u64, 0u16)
+    defer keep(wbuf)
+    let _ = SmoothC.net_name(wbuf.view_of())
+    let d = FlyoutData.empty()
+    d.volume = snap.volume
+    d.muted = snap.muted
+    d.online = snap.online
+    d.wireless = (flags & 2) != 0
+    d.wifi_name = from_wide(wbuf)
+    d.power_pct = snap.power_pct
+    d.power_battery = snap.power_battery
+    d.power_charging = snap.power_charging
+    d.year = cal_year
+    d.month = cal_month
+    d.today = cal_today
+    d.menu = menu_items.clone()
+    d.apps = app_names.clone()
+    d.accent = snap.accent
+    d.light = snap.light
+    d.transparent = snap.transparent
+    d.tint = snap.tint
+    d.appear = appear
+    d.locale = snap.locale
+    d
 }
 
 // ---------------------------------------------------------------- live layers
@@ -560,34 +806,81 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let exe = exe_path()
         if exe == "" { return false }
         let me = wide(exe)
+        let a = "--watch "
+        a.push(std.text.show(pid))
+        let args = wide(a)
+        defer keep(me)
+        defer keep(args)
+        SmoothC.spawn_detached(me.view_of(), args.view_of()) != 0
+    }
+
+    fn run_watch(pid: u32) -> u8 {
+        let d = data_dir()
+        if d != "" {
+            let pf = win_join(d, "watch.pid")
+            let _ = try { std.sys.Fs.write(pf, std.bytes.of_str(std.text.show(SmoothC.pid().to_u32())))?; true } catch { std.sys.IoError { .. } => false }
+        }
+        let exe = exe_path()
+        if exe == "" { return 1u8 }
+        let me = wide(exe)
         let a = "--guard "
         a.push(std.text.show(pid))
         let args = wide(a)
         defer keep(me)
         defer keep(args)
-        SmoothC.spawn(me.view_of(), args.view_of(), 1) != 0
+        let _ = SmoothC.spawn_detached(me.view_of(), args.view_of())
+        0u8
     }
 
     fn run_guard(pid: u32) -> u8 {
-        let _ = SmoothC.wait_exit(pid.to_i32())
-        if SmoothC.instance_running() == 0 {
+        let d = data_dir()
+        if d != "" {
+            let pf = win_join(d, "guard.pid")
+            let _ = try { std.sys.Fs.write(pf, std.bytes.of_str(std.text.show(SmoothC.pid().to_u32())))?; true } catch { std.sys.IoError { .. } => false }
+        }
+        let code = SmoothC.wait_exit_code(pid.to_i32())
+        let lived = SmoothC.process_lived_ms(pid.to_i32()).to_u64()
+        if guard_should_restore(SmoothC.instance_running() != 0) {
             let _ = TaskbarOs.show()
+            let _ = SmoothC.taskbar_settle(1i32, scale_dpi(BAR_HEIGHT, 96u32))
         }
         SmoothC.sleep(1500u32)
-        if SmoothC.instance_running() == 0 {
-            let _ = TaskbarOs.show()
-        }
-        // Give Explorer a little longer if it is down: retry until a taskbar returns.
-        for _ in 0..15 {
+        if SmoothC.instance_running() == 0 { let _ = TaskbarOs.show() }
+        for _ in 0..120 {
             if SmoothC.instance_running() != 0 { break }
+            if TaskbarOs.visible() { break }
             SmoothC.sleep(1000u32)
             let _ = TaskbarOs.show()
+        }
+        if guard_should_relaunch(code, lived) && SmoothC.instance_running() == 0 {
+            let exe = exe_path()
+            if exe != "" {
+                let me = wide(exe)
+                let args = wide("")
+                defer keep(me)
+                defer keep(args)
+                let _ = SmoothC.spawn_detached(me.view_of(), args.view_of())
+            }
         }
         0u8
     }
 
     fn run_bar(trial: bool) -> u8 {
         let _ = User32.set_dpi_awareness(-4i64)
+        let cfg = load_config()
+        let edge = edge_choice(cfg)
+        let hide_mode = hide_choice(cfg)
+        let sys_light = SmoothC.apps_light_theme() != 0
+        let dark = config_is_dark(cfg, sys_light)
+        let transparent = SmoothC.transparency_enabled() != 0
+        let motion = motion_for(cfg)
+        let locale = config_locale(cfg, system_locale())
+        let accent = accent_for(cfg)
+        let mon = primary_mon()
+        let mpi = SmoothC.primary_index()
+        let mdpi = SmoothC.monitor_dpi(mpi)
+        let dpi0 = if mdpi > 0i32 { mdpi.to_u32() } else { User32.dpi_for_system() }
+
         let inst = Kernel32.module(0u64)
         let cls = wide(BAR_CLASS)
         let title = wide(if trial { BAR_TITLE_TRY } else { BAR_TITLE })
@@ -599,148 +892,542 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             background: 0u64, menu_name: 0u64, class_name: User32.wide_addr(cls.view_of()), icon_sm: 0u64
         }
         if User32.register_class(wc) == 0u16 { return 1u8 }
+
         let tcbuf = wide("TaskbarCreated")
         defer keep(tcbuf)
         let taskbar_created = User32.register_window_message(tcbuf.view_of())
-        let edge = edge_setting()
-        let dpi = User32.dpi_for_system()
-        let r0 = window_rect(0u64, dpi, edge)
-        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-        let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, r0.x, r0.y, r0.w, r0.h, 0u64, 0u64, inst, 0u64)
+
+        let gfx_ok = (std.sys.Env.var("SMOOTH_NEXT_GDI") ?? "") != "1" && SmoothC.running_wine() == 0 && SmoothC.gfx_start() != 0
+        let base_ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        let ex = if gfx_ok { base_ex | WS_EX_NOREDIRECTIONBITMAP } else { base_ex | WS_EX_LAYERED }
+        let g0 = scene_geom(edge, dpi0, mon, 0u64, true, 0u32, 0i32)
+        let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, g0.win_x, g0.win_y, g0.win_w, g0.win_h, 0u64, 0u64, inst, 0u64)
         if hwnd == 0u64 { return 1u8 }
-        SmoothC.win_glass(hwnd, 1i32)
+        let _ = SmoothC.set_window_dark(hwnd, if dark { 1i32 } else { 0i32 })
+        SmoothC.audio_set_hwnd(hwnd)
+        let _ = SmoothC.shell_hook(hwnd)
+        let _ = SmoothC.win_event_hook(hwnd)
         let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
         let _ = User32.update_window(hwnd)
 
-        // Tray icon with a small context menu.
         let tip = wide("Smooth Next")
         defer keep(tip)
         let _ = SmoothC.tray_add(hwnd, TRAY_CALLBACK, tip.view_of())
 
-        let gfx_ok = (std.sys.Env.var("SMOOTH_NEXT_GDI") ?? "") != "1" && SmoothC.gfx_start() != 0
-        let dpi_now = if SmoothC.dpi(hwnd) > 0i32 { SmoothC.dpi(hwnd).to_u32() } else { dpi }
-        let motion = Motion.new()
+        let dpi = if SmoothC.dpi(hwnd) > 0i32 { SmoothC.dpi(hwnd).to_u32() } else { dpi0 }
+        let snap = base_snapshot(dpi, trial, cfg, dark, accent, transparent, locale)
         let hover = Animated.new(0.0f32)
         let appear = Animated.new(0.0f32)
+        let press = Animated.new(0.0f32)
         let now0 = std.perf.now_ns()
         appear = Animated.go(mut appear, now0, 1.0f32, motion.panel())
-        let snap = base_snapshot(dpi_now, trial)
-        snap = refresh_snapshot(move snap, hwnd)
-        let win_w = r0.w
-        let win_h = r0.h
-        snap.dpi = dpi_now
-        let _ = User32.set_timer(hwnd, 1u64, 1000u32, 0u64)
-        let _ = User32.set_timer(hwnd, 2u64, 8u32, 0u64)
-        let anim_timer = true
-        let _ = present(hwnd, render_frame(win_w, win_h, snap), gfx_ok)
+
+        let attn = Vec.new<u64>()
+        let menu_items = Vec.new<MenuItem>()
+        let menu_exe = ""
+        let menu_hwnd = 0u64
+        let menu_pid = 0i32
+        let start_names = Vec.new<str>()
+        let start_paths = Vec.new<str>()
+        let dragging = false
+        let flyout = 0u32
+        let hidden = false
+        let anim_on = false
+        let cur_x = g0.win_x
+        let cur_y = g0.win_y
+        let cur_w = g0.win_w
+        let cur_h = g0.win_h
+        let cur_bar_oy = g0.bar_oy
+        let cur_fly_y = g0.fly_y
+        let cur_fly_h = g0.fly_h
+        let cur_bar_w = g0.bar_w
+        let cur_bar_h = g0.bar_h
+        let first = true
+
+        let st0 = SystemTime { year: 2026u16, month: 1u16, day_of_week: 0u16, day: 1u16, hour: 0u16, minute: 0u16, second: 0u16, ms: 0u16 }
+        Kernel32.get_local_time(mut st0)
+        let cal_year = st0.year.to_u32()
+        let cal_month = st0.month.to_u32()
+        let cal_today = st0.day.to_u32()
+
+        let pins = effective_pins(cfg)
+        let rows = build_rows(attn.view_of())
+        let fg0 = SmoothC.foreground()
+        let groups0 = group_windows(rows, fg0, cfg.hidden_apps.view_of(), cfg.order.view_of(), pins.view_of())
+        snap.apps = build_apps(groups0, rows.view_of())
+        let groups = groups0
+        refresh_status(mut snap)
+
+        let ms0 = (60u32 - st0.second.to_u32()) * 1000u32
+        let sms = if ms0 < 500u32 { 500u32 } else { ms0 }
+        let _ = User32.set_timer(hwnd, 1u64, sms, 0u64)
+        let auto_off = match hide_mode { .Never => true, _ => false }
+        if !auto_off {
+            let _ = User32.set_timer(hwnd, 3u64, 120u32, 0u64)
+        }
+        let never_hide = match hide_mode { .Never => true, _ => false }
+        if !trial && cfg.reserve_space && never_hide {
+            let se = if edge is .Top { 0i32 } else { 1i32 }
+            let srh = scale_dpi(BAR_HEIGHT + 2 * BAR_MARGIN, dpi)
+            let sr = strip_rect(mon, edge is .Top, srh)
+            let _ = SmoothC.strip_set(hwnd, se, sr.h, 1i32)
+        }
+        let _ = present(hwnd, render_frame(g0.bar_w, g0.bar_h, snap), gfx_ok)
 
         let m = Msg { hwnd: 0u64, message: 0u32, wparam: 0u64, lparam: 0i64, time: 0u32, x: 0, y: 0, private: 0u32 }
         let quit = false
         loop {
-            // process queued window events
             let dirty = false
             loop {
                 let got = SmoothC.event_pop()
                 if got == 0i32 { break }
                 let code = SmoothC.event_code()
+                let ea = SmoothC.event_a()
+                let eb = SmoothC.event_b()
                 let now = std.perf.now_ns()
                 if code == WM_CLOSE.to_u64() {
                     quit = true
                 } else {
                     if code == WM_MOUSEMOVE.to_u64() {
-                        let lp = SmoothC.event_b().to_i64()
-                        let mx = signed16(lp)
-                        let my = signed16(lp >> 16i64)
-                        let l = snapshot_layout(snap, win_w, win_h)
-                        let hit = l.hit(mx, my)
-                        let key = match hit { .Some(reg) => region_key(reg), .None => 0u32 }
-                        if key != snap.hover_key {
-                            snap.hover_key = key
-                            hover = Animated.go(mut hover, now, if key != 0u32 { 1.0f32 } else { 0.0f32 }, motion.feedback())
-                            if !anim_timer {
-                                let _ = User32.set_timer(hwnd, 2u64, 8u32, 0u64)
-                                anim_timer = true
-                            }
-                        }
-                    } else {
-                        if code == WM_LBUTTONUP.to_u64() {
-                            let lp = SmoothC.event_b().to_i64()
-                            let mx = signed16(lp)
-                            let my = signed16(lp >> 16i64)
-                            let l = snapshot_layout(snap, win_w, win_h)
-                            let hit = l.hit(mx, my)
-                            match hit {
-                                .Some(reg) => {
-                                    if reg.kind == KIND_APP {
-                                        let idx = reg.id.to_i32()
-                                        SmoothC.window_activate(idx)
-                                        dirty = true
-                                    } else {
-                                        if reg.kind == KIND_PIN {
-                                            let pins = pinned_apps()
-                                            if reg.id.to_u64() < pins.len() {
-                                                let t = wide(pins[reg.id.to_u64()].1)
-                                                defer keep(t)
-                                                SmoothC.shell_launch(t.view_of())
-                                            }
-                                        } else {
-                                            if reg.kind == KIND_AUDIO {
-                                                let pct = if snap.muted { snap.volume } else { snap.volume }
-                                                let new_muted = if snap.muted { 0i32 } else { 1i32 }
-                                                let _ = SmoothC.audio_set(pct, new_muted)
-                                                snap.muted = !snap.muted
-                                                dirty = true
-                                            }
-                                        }
-                                    }
-                                },
-                                .None => {}
+                        let pt = pt_of(eb.to_i64())
+                        let mx = pt.0
+                        let my = pt.1
+                        if dragging && flyout == FLYOUT_VOLUME {
+                            let trk = slider_track(cur_bar_w, cur_fly_h, dpi)
+                            let v = slider_volume(mx - trk.x, trk.w)
+                            if v != snap.volume {
+                                let _ = SmoothC.audio_set(v, if snap.muted { 1i32 } else { 0i32 })
+                                snap.volume = v
+                                dirty = true
                             }
                         } else {
-                            if code == WM_MOUSEWHEEL.to_u64() {
-                                let wp = SmoothC.event_a().to_i64()
-                                let delta = signed16(wp >> 16i64)
-                                let cur = SmoothC.cursor_client(hwnd)
-                                let cx = ((cur >> 32u32) & 0xFFFFFFFFu64).to_i64().to_i32()
-                                let cy = (cur & 0xFFFFFFFFu64).to_i64().to_i32()
-                                let l = snapshot_layout(snap, win_w, win_h)
-                                if l.hit(cx, cy) is .Some(reg) {
-                                    if reg.kind == KIND_AUDIO {
-                                        let step = if delta > 0i32 { 5i32 } else { -5i32 }
-                                        let nv = std.num.clamp(snap.volume + step, 0i32, 100i32)
-                                        let _ = SmoothC.audio_set(nv, if snap.muted { 1i32 } else { 0i32 })
-                                        snap.volume = nv
-                                        dirty = true
-                                    }
+                            let byy = my - cur_bar_oy
+                            let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                            let hit: Option<Region> = if byy >= 0 && byy < cur_bar_h { l.hit(mx, byy) } else { Option.None }
+                            let key = match hit { .Some(reg) => region_key(reg), .None => 0u32 }
+                            if key != snap.hover_key {
+                                snap.hover_key = key
+                                hover = Animated.go(mut hover, now, if key != 0u32 { 1.0f32 } else { 0.0f32 }, motion.feedback())
+                                dirty = true
+                            }
+                            if key != 0u32 { let _ = SmoothC.track_leave(hwnd) }
+                        }
+                    } else {
+                        if code == WM_MOUSELEAVE.to_u64() {
+                            if snap.hover_key != 0u32 {
+                                snap.hover_key = 0u32
+                                hover = Animated.go(mut hover, now, 0.0f32, motion.feedback())
+                                dirty = true
+                            }
+                        } else {
+                            if code == WM_LBUTTONDOWN.to_u64() {
+                                let pt = pt_of(eb.to_i64())
+                                let mx = pt.0
+                                let my = pt.1
+                                press = Animated.go(mut press, now, 1.0f32, motion.feedback())
+                                dirty = true
+                                if flyout == FLYOUT_VOLUME && my >= cur_fly_y && my < cur_fly_y + cur_fly_h {
+                                    let trk = slider_track(cur_bar_w, cur_fly_h, dpi)
+                                    let v = slider_volume(mx - trk.x, trk.w)
+                                    let _ = SmoothC.audio_set(v, if snap.muted { 1i32 } else { 0i32 })
+                                    snap.volume = v
+                                    dragging = true
+                                    dirty = true
                                 }
                             } else {
-                                if code == WM_TIMER.to_u64() {
-                                    let tid = SmoothC.event_a()
-                                    if tid == 1u64 {
-                                        snap = refresh_snapshot(move snap, hwnd)
-                                        dirty = true
-                                    }
-                                } else {
-                                    if code == TRAY_CALLBACK.to_u64() {
-                                        if SmoothC.event_b() == WM_RBUTTONUP.to_u64() {
-                                            let r = SmoothC.tray_menu(hwnd)
-                                            if r == 3i32 { quit = true }
-                                            else {
-                                                if r == 2i32 { let _ = TaskbarOs.show() }
+                                if code == WM_LBUTTONUP.to_u64() {
+                                    let pt = pt_of(eb.to_i64())
+                                    let mx = pt.0
+                                    let my = pt.1
+                                    press = Animated.go(mut press, now, 0.0f32, motion.feedback())
+                                    dragging = false
+                                    dirty = true
+                                    let fly_hit = flyout != 0u32 && my >= cur_fly_y && my < cur_fly_y + cur_fly_h
+                                    if fly_hit {
+                                        let fy = my - cur_fly_y
+                                        if flyout == FLYOUT_VOLUME {
+                                            let trk = slider_track(cur_bar_w, cur_fly_h, dpi)
+                                            let v = slider_volume(mx - trk.x, trk.w)
+                                            let _ = SmoothC.audio_set(v, if snap.muted { 1i32 } else { 0i32 })
+                                            snap.volume = v
+                                        } else {
+                                            if flyout == FLYOUT_CALENDAR {
+                                                let prev = calendar_nav(cur_bar_w, dpi, -1)
+                                                let next = calendar_nav(cur_bar_w, dpi, 1)
+                                                if prev.contains(mx, fy) {
+                                                    if cal_month <= 1u32 { cal_month = 12u32; cal_year = cal_year - 1u32 } else { cal_month = cal_month - 1u32 }
+                                                } else {
+                                                    if next.contains(mx, fy) {
+                                                        if cal_month >= 12u32 { cal_month = 1u32; cal_year = cal_year + 1u32 } else { cal_month = cal_month + 1u32 }
+                                                    }
+                                                }
+                                            } else {
+                                                if flyout == FLYOUT_NETWORK {
+                                                    let rr = list_row(cur_bar_w, dpi, 0u64, cur_fly_h - scale_dpi(38, dpi))
+                                                    if rr.contains(mx, fy) {
+                                                        let u = wide("ms-settings:network-status")
+                                                        defer keep(u)
+                                                        let _ = SmoothC.open_uri(u.view_of())
+                                                        flyout = FLYOUT_NONE
+                                                    }
+                                                } else {
+                                                    if flyout == FLYOUT_START {
+                                                        let row_h = scale_dpi(32, dpi)
+                                                        let top = scale_dpi(50, dpi)
+                                                        let idx = (fy - top) / row_h
+                                                        if idx >= 0 && idx.to_u64() < start_paths.len() && idx.to_u64() < 9u64 {
+                                                            if start_paths[idx.to_u64()] != "" {
+                                                                let p = wide(start_paths[idx.to_u64()])
+                                                                let verb = wide("open")
+                                                                let empty = wide("")
+                                                                defer keep(p)
+                                                                defer keep(verb)
+                                                                defer keep(empty)
+                                                                SmoothC.shell_execute(verb.view_of(), p.view_of(), empty.view_of())
+                                                            }
+                                                            flyout = FLYOUT_NONE
+                                                        }
+                                                    } else {
+                                                        if flyout == FLYOUT_MENU {
+                                                            let row_h = scale_dpi(34, dpi)
+                                                            let top = scale_dpi(14, dpi)
+                                                            let idx = (fy - top) / row_h
+                                                            let valid = idx >= 0 && idx.to_u64() < menu_items.len() && idx.to_u64() < 10u64
+                                                            if valid {
+                                                                let id = menu_items[idx.to_u64()].id
+                                                                if id == 1u32 {
+                                                                    if menu_hwnd != 0u64 { SmoothC.window_focus_hwnd(menu_hwnd) }
+                                                                } else {
+                                                                    if id == 2u32 {
+                                                                        if menu_exe != "" {
+                                                                            let p = wide(menu_exe)
+                                                                            let a = wide("")
+                                                                            defer keep(p)
+                                                                            defer keep(a)
+                                                                            let _ = SmoothC.spawn_detached(p.view_of(), a.view_of())
+                                                                        }
+                                                                    } else {
+                                                                        if id == 3u32 {
+                                                                            if menu_exe != "" {
+                                                                                let verb = wide("runas")
+                                                                                let p = wide(menu_exe)
+                                                                                let a = wide("")
+                                                                                defer keep(verb)
+                                                                                defer keep(p)
+                                                                                defer keep(a)
+                                                                                SmoothC.shell_execute(verb.view_of(), p.view_of(), a.view_of())
+                                                                            }
+                                                                        } else {
+                                                                            if id == 4u32 {
+                                                                                if menu_exe != "" {
+                                                                                    let already = false
+                                                                                    for i in 0..cfg.pins.len() { if lower_key(cfg.pins[i]) == lower_key(menu_exe) { already = true } }
+                                                                                    if already {
+                                                                                        let np = Vec.new<str>()
+                                                                                        for i in 0..cfg.pins.len() { if lower_key(cfg.pins[i]) != lower_key(menu_exe) { np.push(cfg.pins[i].clone()) } }
+                                                                                        cfg.pins = np
+                                                                                    } else {
+                                                                                        cfg.pins.push(menu_exe.clone())
+                                                                                    }
+                                                                                    let _ = save_config(cfg)
+                                                                                }
+                                                                            } else {
+                                                                                if id == 5u32 {
+                                                                                    if menu_exe != "" {
+                                                                                        cfg.hidden_apps.push(menu_exe.clone())
+                                                                                        let _ = save_config(cfg)
+                                                                                    }
+                                                                                } else {
+                                                                                    if id == 6u32 {
+                                                                                        if menu_exe != "" {
+                                                                                            let p = wide(menu_exe)
+                                                                                            defer keep(p)
+                                                                                            let _ = SmoothC.open_file_location(p.view_of())
+                                                                                        }
+                                                                                    } else {
+                                                                                        if id == 7u32 {
+                                                                                            if menu_hwnd != 0u64 { SmoothC.window_close_hwnd(menu_hwnd) }
+                                                                                        } else {
+                                                                                            if id == 8u32 {
+                                                                                                if menu_pid != 0i32 { let _ = SmoothC.window_close_pid(menu_pid) }
+                                                                                            } else {
+                                                                                                if id == 9u32 {
+                                                                                                    if menu_pid != 0i32 { let _ = SmoothC.process_terminate(menu_pid) }
+                                                                                                } else {
+                                                                                                    if id == 20u32 {
+                                                                                                        let d = data_dir()
+                                                                                                        if d != "" {
+                                                                                                            let p = wide(config_path(d))
+                                                                                                            let verb = wide("open")
+                                                                                                            let empty = wide("")
+                                                                                                            defer keep(p)
+                                                                                                            defer keep(verb)
+                                                                                                            defer keep(empty)
+                                                                                                            SmoothC.shell_execute(verb.view_of(), p.view_of(), empty.view_of())
+                                                                                                        }
+                                                                                                    } else {
+                                                                                                        if id == 21u32 {
+                                                                                                            let t = wide("taskmgr.exe")
+                                                                                                            defer keep(t)
+                                                                                                            SmoothC.shell_launch(t.view_of())
+                                                                                                        } else {
+                                                                                                            if id == 22u32 {
+                                                                                                                cfg.edge = if edge is .Top { "bottom" } else { "top" }
+                                                                                                                let _ = save_config(cfg)
+                                                                                                            } else {
+                                                                                                                if id == 23u32 {
+                                                                                                                    cfg.hide = if hide_mode is .Never { "always" } else { "never" }
+                                                                                                                    let _ = save_config(cfg)
+                                                                                                                } else {
+                                                                                                                    if id == 24u32 {
+                                                                                                                        let _ = TaskbarOs.show()
+                                                                                                                    } else {
+                                                                                                                        if id == 25u32 {
+                                                                                                                            quit = true
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                flyout = FLYOUT_NONE
+                                                                dirty = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     } else {
-                                        if code == taskbar_created.to_u64() {
-                                            let _ = taskbar_cover_again()
+                                        let byy = my - cur_bar_oy
+                                        let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                                        let hit: Option<Region> = if byy >= 0 && byy < cur_bar_h { l.hit(mx, byy) } else { Option.None }
+                                        match hit {
+                                            .Some(reg) => {
+                                                if reg.kind == KIND_START {
+                                                    if flyout == FLYOUT_START {
+                                                        flyout = FLYOUT_NONE
+                                                    } else {
+                                                        flyout = FLYOUT_START
+                                                        start_names.clear()
+                                                        start_paths.clear()
+                                                        let n = SmoothC.start_apps_refresh()
+                                                        let count = if n > 9i32 { 9i32 } else { n }
+                                                        for i in 0..count {
+                                                            let nb = Vec.filled<u16>(128u64, 0u16)
+                                                            let tb = Vec.filled<u16>(400u64, 0u16)
+                                                            defer keep(nb)
+                                                            defer keep(tb)
+                                                            let _ = SmoothC.start_app_name(i, nb.view_of())
+                                                            let _ = SmoothC.start_app_target(i, tb.view_of())
+                                                            start_names.push(from_wide(nb))
+                                                            start_paths.push(from_wide(tb))
+                                                        }
+                                                    }
+                                                    dirty = true
+                                                } else {
+                                                    if reg.kind == KIND_APP {
+                                                        let gi = reg.id.to_u64()
+                                                        if gi < groups.len() {
+                                                            let g = groups[gi]
+                                                            if g.count == 0u64 {
+                                                                if g.exe != "" {
+                                                                    let p = wide(g.exe)
+                                                                    let a = wide("")
+                                                                    defer keep(p)
+                                                                    defer keep(a)
+                                                                    let _ = SmoothC.spawn_detached(p.view_of(), a.view_of())
+                                                                }
+                                                            } else {
+                                                                SmoothC.window_focus_hwnd(g.hwnd)
+                                                                let na = Vec.new<u64>()
+                                                                for i in 0..attn.len() {
+                                                                    let drop = false
+                                                                    for j in 0..g.windows.len() {
+                                                                        if g.windows[j].hwnd == attn[i] { drop = true }
+                                                                    }
+                                                                    if !drop { na.push(attn[i]) }
+                                                                }
+                                                                attn = na
+                                                            }
+                                                        }
+                                                        dirty = true
+                                                    } else {
+                                                        if reg.kind == KIND_CLOCK {
+                                                            flyout = if flyout == FLYOUT_CALENDAR { FLYOUT_NONE } else { FLYOUT_CALENDAR }
+                                                            dirty = true
+                                                        } else {
+                                                            if reg.kind == KIND_AUDIO {
+                                                                flyout = if flyout == FLYOUT_VOLUME { FLYOUT_NONE } else { FLYOUT_VOLUME }
+                                                                dirty = true
+                                                            } else {
+                                                                if reg.kind == KIND_NET {
+                                                                    flyout = if flyout == FLYOUT_NETWORK { FLYOUT_NONE } else { FLYOUT_NETWORK }
+                                                                    dirty = true
+                                                                } else {
+                                                                    if reg.kind == KIND_POWER {
+                                                                        flyout = if flyout == FLYOUT_POWER { FLYOUT_NONE } else { FLYOUT_POWER }
+                                                                        dirty = true
+                                                                    } else {
+                                                                        flyout = FLYOUT_NONE
+                                                                        dirty = true
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            .None => {
+                                                if flyout != FLYOUT_NONE {
+                                                    flyout = FLYOUT_NONE
+                                                    dirty = true
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    if code == WM_RBUTTONUP.to_u64() {
+                                        let pt = pt_of(eb.to_i64())
+                                        let mx = pt.0
+                                        let my = pt.1
+                                        let byy = my - cur_bar_oy
+                                        let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                                        let hit: Option<Region> = if byy >= 0 && byy < cur_bar_h { l.hit(mx, byy) } else { Option.None }
+                                        let mut_bar_menu = true
+                                        match hit {
+                                            .Some(reg) => {
+                                                if reg.kind == KIND_APP {
+                                                    let gi = reg.id.to_u64()
+                                                    if gi < groups.len() {
+                                                        let g = groups[gi]
+                                                        menu_items = app_menu(g.pinned, g.count > 0u64, is_explorer_path(g.exe))
+                                                        menu_exe = g.exe.clone()
+                                                        menu_hwnd = g.hwnd
+                                                        let pid0 = 0i32
+                                                        for wi in 0..rows.len() {
+                                                            if rows[wi].hwnd == g.hwnd { pid0 = rows[wi].pid }
+                                                        }
+                                                        menu_pid = pid0
+                                                        mut_bar_menu = false
+                                                        flyout = FLYOUT_MENU
+                                                        dirty = true
+                                                    }
+                                                }
+                                            },
+                                            .None => {}
+                                        }
+                                        if mut_bar_menu {
+                                            menu_items = bar_menu()
+                                            menu_exe = ""
+                                            menu_hwnd = 0u64
+                                            menu_pid = 0i32
+                                            flyout = FLYOUT_MENU
+                                            dirty = true
+                                        }
+                                    } else {
+                                        if code == WM_MOUSEWHEEL.to_u64() {
+                                            let wp = ea.to_i64()
+                                            let delta = signed16(wp >> 16i64)
+                                            let cur = SmoothC.cursor_client(hwnd)
+                                            let cx = (cur & 0xFFFFFFFFu64).to_i64().to_i32()
+                                            let cy = ((cur >> 32u32) & 0xFFFFFFFFu64).to_i64().to_i32()
+                                            let byy = cy - cur_bar_oy
+                                            let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                                            if byy >= 0 && byy < cur_bar_h {
+                                                if l.hit(cx, byy) is .Some(reg) {
+                                                    if reg.kind == KIND_AUDIO {
+                                                        let step = if delta > 0i32 { 5i32 } else { -5i32 }
+                                                        let nv = std.num.clamp(snap.volume + step, 0i32, 100i32)
+                                                        let _ = SmoothC.audio_set(nv, if snap.muted { 1i32 } else { 0i32 })
+                                                        snap.volume = nv
+                                                        dirty = true
+                                                    }
+                                                }
+                                            }
                                         } else {
-                                            if code == WM_DISPLAYCHANGE.to_u64() || code == WM_DPICHANGED.to_u64() || code == WM_SHOW_BAR.to_u64() {
-                                                dpi_now = if SmoothC.dpi(hwnd) > 0i32 { SmoothC.dpi(hwnd).to_u32() } else { dpi }
-                                                let nr = window_rect(hwnd, dpi_now, edge)
-                                                win_w = nr.w
-                                                let _ = User32.set_window_pos(hwnd, 0u64, nr.x, nr.y, nr.w, nr.h, 0x0014u32)
-                                                snap.dpi = dpi_now
-                                                snap = refresh_snapshot(move snap, hwnd)
-                                                dirty = true
+                                            if code == WM_TIMER.to_u64() {
+                                                let tid = ea
+                                                if tid == 1u64 {
+                                                    let _ = User32.kill_timer(hwnd, 1u64)
+                                                    refresh_status(mut snap)
+                                                    let st = SystemTime { year: 2026u16, month: 1u16, day_of_week: 0u16, day: 1u16, hour: 0u16, minute: 0u16, second: 0u16, ms: 0u16 }
+                                                    Kernel32.get_local_time(mut st)
+                                                    let msn = (60u32 - st.second.to_u32()) * 1000u32
+                                                    let smsn = if msn < 500u32 { 500u32 } else { msn }
+                                                    let _ = User32.set_timer(hwnd, 1u64, smsn, 0u64)
+                                                    dirty = true
+                                                } else {
+                                                    dirty = true
+                                                }
+                                            } else {
+                                                if code == TRAY_CALLBACK.to_u64() {
+                                                    let ev = eb
+                                                    if ev == WM_RBUTTONUP.to_u64() {
+                                                        let r = SmoothC.tray_menu(hwnd)
+                                                        if r == 3i32 { quit = true } else {
+                                                            if r == 2i32 { let _ = TaskbarOs.show() } else {
+                                                                if r == 1i32 { let _ = SmoothC.show_bar(hwnd, 1) }
+                                                            }
+                                                        }
+                                                    } else {
+                                                        if ev == WM_LBUTTONUP.to_u64() {
+                                                            let _ = SmoothC.show_bar(hwnd, 1)
+                                                        }
+                                                    }
+                                                } else {
+                                                    if code == taskbar_created.to_u64() {
+                                                        let _ = taskbar_cover_again()
+                                                        dirty = true
+                                                    } else {
+                                                        if code == 0x9001u64 {
+                                                            if ea == 0x8006u64 {
+                                                                let h = eb
+                                                                if h != 0u64 {
+                                                                    let dup = false
+                                                                    for i in 0..attn.len() { if attn[i] == h { dup = true } }
+                                                                    if !dup { attn.push(h) }
+                                                                }
+                                                            }
+                                                            let pinsn = effective_pins(cfg)
+                                                            let rowsn = build_rows(attn.view_of())
+                                                            let fgn = SmoothC.foreground()
+                                                            let gn = group_windows(rowsn, fgn, cfg.hidden_apps.view_of(), cfg.order.view_of(), pinsn.view_of())
+                                                            snap.apps = build_apps(gn, rowsn.view_of())
+                                                            groups = gn
+                                                            rows = rowsn
+                                                            dirty = true
+                                                        } else {
+                                                            if code == WM_DISPLAYCHANGE.to_u64() || code == WM_DPICHANGED.to_u64() || code == WM_SHOW_BAR.to_u64() || code == WM_POWERBROADCAST.to_u64() || code == 0x8007u32 || code == 0x8008u32 || code == 0x8009u32 || code == 0x0320u64 || code == 0x001Au64 {
+                                                                refresh_status(mut snap)
+                                                                if code == 0x001Au64 || code == 0x0320u64 {
+                                                                    snap.accent = accent_for(cfg)
+                                                                    let l2 = SmoothC.apps_light_theme() != 0
+                                                                    snap.light = !config_is_dark(cfg, l2)
+                                                                    let _ = SmoothC.set_window_dark(hwnd, if snap.light { 0i32 } else { 1i32 })
+                                                                }
+                                                                let pinsn = effective_pins(cfg)
+                                                                let rowsn = build_rows(attn.view_of())
+                                                                let fgn = SmoothC.foreground()
+                                                                let gn = group_windows(rowsn, fgn, cfg.hidden_apps.view_of(), cfg.order.view_of(), pinsn.view_of())
+                                                                snap.apps = build_apps(gn, rowsn.view_of())
+                                                                groups = gn
+                                                                rows = rowsn
+                                                                if code == WM_SHOW_BAR.to_u64() { let _ = SmoothC.show_bar(hwnd, 1) }
+                                                                dirty = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -752,19 +1439,55 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             }
             if quit { break }
             let now = std.perf.now_ns()
-            let moving = !Animated.settled(hover, now) || !Animated.settled(appear, now)
-            if moving || dirty {
+
+            let full = SmoothC.fullscreen_monitor() != 0
+            let revealed = if hide_mode is .Always { SmoothC.cursor_edge(if edge is .Top { 0i32 } else { 1i32 }, scale_dpi(2, dpi)) != 0 } else { true }
+            let want_hidden = bar_hidden(hide_mode, full, false, revealed)
+            if want_hidden != hidden {
+                hidden = want_hidden
+                let _ = SmoothC.show_bar(hwnd, if hidden { 0i32 } else { 1i32 })
+                if !hidden { appear = Animated.go(mut appear, now, 1.0f32, motion.panel()) }
+                dirty = true
+            }
+
+            let fh = if flyout != 0u32 { flyout_height(flyout, dpi, menu_items.len(), start_names.len()) } else { 0i32 }
+            let geom = scene_geom(edge, dpi, mon, snap.apps.len(), true, flyout, fh)
+            if geom.win_x != cur_x || geom.win_y != cur_y || geom.win_w != cur_w || geom.win_h != cur_h {
+                cur_x = geom.win_x
+                cur_y = geom.win_y
+                cur_w = geom.win_w
+                cur_h = geom.win_h
+                cur_bar_oy = geom.bar_oy
+                cur_fly_y = geom.fly_y
+                cur_fly_h = geom.fly_h
+                cur_bar_w = geom.bar_w
+                cur_bar_h = geom.bar_h
+                let _ = User32.set_window_pos(hwnd, 0xFFFFFFFFFFFFFFFFu64, geom.win_x, geom.win_y, geom.win_w, geom.win_h, 0x0050u32)
+                dirty = true
+            }
+            let moving = !Animated.settled(hover, now) || !Animated.settled(appear, now) || !Animated.settled(press, now)
+            if moving || dirty || first {
+                first = false
                 snap.hover_t = hover.value(now)
                 snap.appear = appear.value(now)
-                let _ = present(hwnd, render_frame(win_w, win_h, snap), gfx_ok)
-                if moving && !anim_timer {
-                    let _ = User32.set_timer(hwnd, 2u64, 8u32, 0u64)
-                    anim_timer = true
+                snap.press_t = press.value(now)
+                let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, 0.0f32, geom.bar_oy.to_f32(), snap)
+                let scene = DisplayList.new()
+                if flyout != 0u32 {
+                    let fd = make_fly_data(snap, menu_items.clone(), start_names.clone(), cal_year, cal_month, cal_today, appear.value(now))
+                    let fdl = render_flyout(geom.bar_w, geom.fly_h, dpi, flyout, fd)
+                    scene.append(fdl)
                 }
-                if !moving && anim_timer {
-                    let _ = User32.kill_timer(hwnd, 2u64)
-                    anim_timer = false
-                }
+                scene.append(bar_dl)
+                let _ = present(hwnd, scene, gfx_ok)
+            }
+            if moving && !anim_on {
+                let _ = User32.set_timer(hwnd, 2u64, 16u32, 0u64)
+                anim_on = true
+            }
+            if !moving && anim_on {
+                let _ = User32.kill_timer(hwnd, 2u64)
+                anim_on = false
             }
             let got = User32.get_message(mut m, 0u64, 0u32, 0u32)
             if got <= 0i32 { break }
@@ -772,8 +1495,13 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             let _ = User32.dispatch(m)
         }
         let _ = SmoothC.tray_remove()
+        let _ = SmoothC.strip_remove(hwnd)
+        let _ = SmoothC.shell_unhook(hwnd)
+        SmoothC.win_event_unhook()
         let _ = SmoothC.gfx_detach(hwnd)
         let _ = User32.kill_timer(hwnd, 1u64)
+        let _ = User32.kill_timer(hwnd, 2u64)
+        let _ = User32.kill_timer(hwnd, 3u64)
         let _ = User32.destroy(hwnd)
         0u8
     }

@@ -6,6 +6,7 @@ pub const OP_RECT: u32 = 1u32
 pub const OP_STROKE: u32 = 2u32
 pub const OP_TEXT: u32 = 3u32
 pub const OP_ICON: u32 = 4u32
+pub const OP_GRADIENT: u32 = 5u32
 
 pub const ALIGN_LEFT: u32 = 0u32
 pub const ALIGN_CENTER: u32 = 1u32
@@ -49,6 +50,20 @@ pub fn DisplayList.fill(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radi
     d.head(OP_RECT, x, y, w, h, radius, c, 0.0f32, 0u32, 0u32, 0u32)
 }
 
+/// A rounded rectangle filled with a vertical two-colour gradient (top to bottom).
+pub fn DisplayList.gradient(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radius: f32, top: Color, bottom: Color) {
+    d.head(OP_GRADIENT, x, y, w, h, radius, top, 0.0f32, 0u32, 0u32, 16u32)
+    d.b.push_u32_le(bottom.r.to_bits())
+    d.b.push_u32_le(bottom.g.to_bits())
+    d.b.push_u32_le(bottom.b.to_bits())
+    d.b.push_u32_le(bottom.a.to_bits())
+}
+
+/// Append another list's commands (used to compose a flyout under the bar).
+pub fn DisplayList.append(mut d: DisplayList, other: DisplayList) {
+    d.b.push_bytes(other.view())
+}
+
 /// A rounded rectangle outline.
 pub fn DisplayList.stroke(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radius: f32, width: f32, c: Color) {
     d.head(OP_STROKE, x, y, w, h, radius, c, width, 0u32, 0u32, 0u32)
@@ -74,8 +89,14 @@ test "display list encodes rounded rects, text and icons" {
     assert d.empty()
     d.fill(1.0f32, 2.0f32, 10.0f32, 20.0f32, 4.0f32, rgb(0xFF0000u32))
     assert d.size() == 56u64
+    d.gradient(0.0f32, 0.0f32, 10.0f32, 20.0f32, 4.0f32, white(), black())
+    assert d.size() == 56u64 + 56u64 + 16u64
     d.text(0.0f32, 0.0f32, 50.0f32, 20.0f32, 12.0f32, WEIGHT_NORMAL, ALIGN_CENTER, white(), "hi")
-    assert d.size() == 56u64 + 56u64 + 2u64
+    assert d.size() == 3u64 * 56u64 + 16u64 + 2u64
     d.icon(0.0f32, 0.0f32, 16.0f32, 1234u64)
-    assert d.size() == 2u64 * 56u64 + 2u64 + 56u64 + 8u64
+    assert d.size() == 4u64 * 56u64 + 16u64 + 2u64 + 8u64
+    let e = DisplayList.new()
+    e.fill(0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, white())
+    d.append(e)
+    assert d.size() == 5u64 * 56u64 + 16u64 + 2u64 + 8u64
 }

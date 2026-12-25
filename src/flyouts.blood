@@ -1,0 +1,293 @@
+/// Glass flyouts: volume, calendar, network, power, app list and right-click menus.
+/// Layout and drawing are pure; win32.blood only routes clicks to these regions.
+namespace smooth_next
+
+pub const FLYOUT_NONE: u32 = 0u32
+pub const FLYOUT_VOLUME: u32 = 1u32
+pub const FLYOUT_CALENDAR: u32 = 2u32
+pub const FLYOUT_NETWORK: u32 = 3u32
+pub const FLYOUT_POWER: u32 = 4u32
+pub const FLYOUT_START: u32 = 5u32
+pub const FLYOUT_MENU: u32 = 6u32
+
+pub struct FlyoutData {
+    pub volume: i32,
+    pub muted: bool,
+    pub online: bool,
+    pub wireless: bool,
+    pub wifi_name: str,
+    pub power_pct: i32,
+    pub power_battery: bool,
+    pub power_charging: bool,
+    pub year: u32,
+    pub month: u32,
+    pub today: u32,
+    pub menu: Vec<MenuItem>,
+    pub apps: Vec<str>,
+    pub accent: Option<Color>,
+    pub light: bool,
+    pub transparent: bool,
+    pub tint: f32,
+    pub appear: f32,
+    pub locale: u8 = LOCALE_EN
+}
+
+pub fn FlyoutData.empty() -> FlyoutData {
+    FlyoutData {
+        volume: 42, muted: false, online: true, wireless: false, wifi_name: "",
+        power_pct: -1, power_battery: false, power_charging: false,
+        year: 2026u32, month: 1u32, today: 1u32,
+        menu: Vec.new<MenuItem>(), apps: Vec.new<str>(),
+        accent: Option.Some(default_accent()), light: false, transparent: true,
+        tint: DEFAULT_TINT, appear: 1.0f32
+    }
+}
+
+pub fn flyout_height(kind: u32, dpi: u32, items: u64, apps: u64) -> i32 {
+    if kind == FLYOUT_VOLUME { return scale_dpi(104, dpi) }
+    if kind == FLYOUT_CALENDAR { return scale_dpi(330, dpi) }
+    if kind == FLYOUT_NETWORK { return scale_dpi(134, dpi) }
+    if kind == FLYOUT_POWER { return scale_dpi(130, dpi) }
+    if kind == FLYOUT_START {
+        let n = if apps > 9u64 { 9u64 } else { apps }
+        return scale_dpi(56, dpi) + (n.to_i32() * scale_dpi(32, dpi)) + scale_dpi(12, dpi)
+    }
+    if kind == FLYOUT_MENU {
+        let n = if items > 10u64 { 10u64 } else { items }
+        return scale_dpi(18, dpi) + (n.to_i32() * scale_dpi(34, dpi)) + scale_dpi(10, dpi)
+    }
+    0i32
+}
+
+/// Slider track inside the volume flyout (horizontal).
+pub fn slider_track(w: i32, h: i32, dpi: u32) -> Rect {
+    let m = scale_dpi(18, dpi)
+    Rect { x: m, y: h - scale_dpi(34, dpi), w: w - 2 * m, h: scale_dpi(6, dpi) }
+}
+
+/// Calendar grid cell `idx` (0..42, row-major, Sunday first).
+pub fn calendar_cell(w: i32, h: i32, dpi: u32, idx: u64) -> Rect {
+    let m = scale_dpi(12, dpi)
+    let grid_w = w - 2 * m
+    let cw = grid_w / 7
+    let ch = scale_dpi(30, dpi)
+    let top = scale_dpi(70, dpi)
+    let row = (idx / 7u64).to_i32()
+    let col = (idx % 7u64).to_i32()
+    let _ = h
+    Rect { x: m + col * cw, y: top + row * ch, w: cw, h: ch }
+}
+
+/// Previous / next month buttons (dir -1 or +1).
+pub fn calendar_nav(w: i32, dpi: u32, dir: i32) -> Rect {
+    let s = scale_dpi(28, dpi)
+    let y = scale_dpi(8, dpi)
+    let right = w - scale_dpi(12, dpi)
+    let x = if dir < 0i32 { right - 2 * s - scale_dpi(6, dpi) } else { right - s }
+    Rect { x: x, y: y, w: s, h: s }
+}
+
+/// One list row (menu items, start apps).
+pub fn list_row(w: i32, dpi: u32, idx: u64, top_pad: i32) -> Rect {
+    let m = scale_dpi(8, dpi)
+    let rh = scale_dpi(32, dpi)
+    Rect { x: m, y: top_pad + (idx.to_i32() * rh), w: w - 2 * m, h: rh }
+}
+
+pub fn flyout_menu_row(w: i32, dpi: u32, idx: u64) -> Rect {
+    list_row(w, dpi, idx, scale_dpi(14, dpi))
+}
+
+pub fn flyout_app_row(w: i32, dpi: u32, idx: u64) -> Rect {
+    list_row(w, dpi, idx, scale_dpi(50, dpi))
+}
+
+priv fn d_locale(d: FlyoutData) -> u8 {
+    d.locale
+}
+
+/// Localized label for a menu item, keyed by its action id.
+pub fn menu_label(locale: u8, item: MenuItem) -> str {
+    if item.id == 1u32 { return tr(locale, "open") }
+    if item.id == 2u32 { return tr(locale, "new_window") }
+    if item.id == 3u32 { return tr(locale, "run_admin") }
+    if item.id == 4u32 {
+        if item.label.starts_with("Unpin") { return tr(locale, "unpin") }
+        return tr(locale, "pin")
+    }
+    if item.id == 5u32 { return tr(locale, "hide_app") }
+    if item.id == 6u32 { return tr(locale, "open_location") }
+    if item.id == 7u32 { return tr(locale, "close_window") }
+    if item.id == 8u32 { return tr(locale, "close_all") }
+    if item.id == 9u32 { return tr(locale, "end_task") }
+    if item.id == 20u32 { return tr(locale, "settings") }
+    if item.id == 21u32 { return tr(locale, "task_manager") }
+    if item.id == 22u32 { return tr(locale, "top") }
+    if item.id == 23u32 { return tr(locale, "autohide") }
+    if item.id == 24u32 { return tr(locale, "restore_taskbar") }
+    if item.id == 25u32 { return tr(locale, "quit") }
+    item.label.clone()
+}
+
+pub fn render_flyout(w: i32, h: i32, dpi: u32, kind: u32, d: FlyoutData) -> DisplayList {
+    let out = DisplayList.new()
+    if w <= 0 || h <= 0 || kind == FLYOUT_NONE { return out }
+    let accent = match d.accent { .Some(c) => c, .None => default_accent() }
+    let p = palette(!d.light, accent, d.tint)
+    let radius = scale_dpi(18, dpi).to_f32()
+    let grow = scale_dpi(2, dpi)
+    let rings = shadow_rings(if grow < 1 { 1 } else { grow }, 0.85f32 * d.appear.clamp(0.0f32, 1.0f32))
+    for i in 0..rings.len() {
+        let g = rings[i].0.to_f32()
+        out.fill(-g, -g + 4.0f32, w.to_f32() + 2.0f32 * g, h.to_f32() + 2.0f32 * g, radius + g, black().alpha(rings[i].1))
+    }
+    if d.transparent {
+        out.gradient(0.0f32, 0.0f32, w.to_f32(), h.to_f32(), radius, p.tint_top, p.tint_bottom)
+    } else {
+        out.fill(0.0f32, 0.0f32, w.to_f32(), h.to_f32(), radius, p.solid)
+    }
+    out.stroke(0.5f32, 0.5f32, w.to_f32() - 1.0f32, h.to_f32() - 1.0f32, radius, 1.0f32, p.rim)
+
+    let pad = scale_dpi(18, dpi).to_f32()
+    if kind == FLYOUT_VOLUME {
+        out.text(pad, scale_dpi(12, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(22, dpi).to_f32(), scale_dpi(13, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, tr(d_locale(d), "volume"))
+        let val = if d.muted { tr(d_locale(d), "mute") } else { volume_label(d.volume, false) }
+        out.text(pad, scale_dpi(30, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(36, dpi).to_f32(), scale_dpi(26, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, if d.muted { p.bad } else { p.text }, val)
+        let t = slider_track(w, h, dpi)
+        out.fill(t.x.to_f32(), t.y.to_f32(), t.w.to_f32(), t.h.to_f32(), t.h.to_f32() / 2.0f32, p.track)
+        let pct = if d.muted { 0.0f32 } else { d.volume.to_f32() / 100.0f32 }
+        let fw = (t.w.to_f32() * pct).clamp(0.0f32, t.w.to_f32())
+        if fw > 1.0f32 { out.fill(t.x.to_f32(), t.y.to_f32(), fw, t.h.to_f32(), t.h.to_f32() / 2.0f32, p.accent) }
+        let knob = t.h.to_f32() * 2.2f32
+        let kx = t.x.to_f32() + fw - knob / 2.0f32
+        out.fill(kx, t.y.to_f32() + t.h.to_f32() / 2.0f32 - knob / 2.0f32, knob, knob, knob / 2.0f32, p.text)
+    } else {
+        if kind == FLYOUT_CALENDAR {
+            out.text(scale_dpi(16, dpi).to_f32(), scale_dpi(10, dpi).to_f32(), w.to_f32() - scale_dpi(92, dpi).to_f32(), scale_dpi(26, dpi).to_f32(), scale_dpi(15, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, month_heading(d_locale(d), d.year, d.month))
+            let prev = calendar_nav(w, dpi, -1)
+            let next = calendar_nav(w, dpi, 1)
+            out.fill(prev.x.to_f32(), prev.y.to_f32(), prev.w.to_f32(), prev.h.to_f32(), scale_dpi(8, dpi).to_f32(), p.card)
+            out.fill(next.x.to_f32(), next.y.to_f32(), next.w.to_f32(), next.h.to_f32(), scale_dpi(8, dpi).to_f32(), p.card)
+            out.text(prev.x.to_f32(), prev.y.to_f32(), prev.w.to_f32(), prev.h.to_f32(), scale_dpi(15, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_CENTER, p.text, "<")
+            out.text(next.x.to_f32(), next.y.to_f32(), next.w.to_f32(), next.h.to_f32(), scale_dpi(15, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_CENTER, p.text, ">")
+            let heads = weekday_headers(d_locale(d))
+            let cell0 = calendar_cell(w, h, dpi, 0u64)
+            for i in 0..7u64 {
+                out.text(cell0.x.to_f32() + (i.to_i32() * cell0.w).to_f32(), scale_dpi(46, dpi).to_f32(), cell0.w.to_f32(), scale_dpi(22, dpi).to_f32(), scale_dpi(10, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_CENTER, p.dim, heads[i])
+            }
+            let grid = calendar_grid(d.year, d.month)
+            for i in 0..grid.len() {
+                if grid[i] <= 0i32 { continue }
+                let r = calendar_cell(w, h, dpi, i)
+                let day = grid[i].to_u32()
+                if day == d.today {
+                    let inset = scale_dpi(3, dpi)
+                    out.fill(r.x.to_f32() + inset.to_f32(), r.y.to_f32() + inset.to_f32(), r.w.to_f32() - 2.0f32 * inset.to_f32(), r.h.to_f32() - 2.0f32 * inset.to_f32(), scale_dpi(9, dpi).to_f32(), p.accent)
+                    out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_CENTER, p.on_accent, std.text.show(day))
+                } else {
+                    out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_CENTER, p.text, std.text.show(day))
+                }
+            }
+        } else {
+            if kind == FLYOUT_NETWORK {
+                out.text(pad, scale_dpi(12, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(22, dpi).to_f32(), scale_dpi(13, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, tr(d_locale(d), "network"))
+                let state = if !d.online { tr(d_locale(d), "offline") } else { if d.wireless { tr(d_locale(d), "wifi") } else { tr(d_locale(d), "ethernet") } }
+                out.text(pad, scale_dpi(40, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(14, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, if d.online { p.text } else { p.dim }, state)
+                if d.wifi_name != "" {
+                    out.text(pad, scale_dpi(66, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(22, dpi).to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, d.wifi_name)
+                }
+                let rr = list_row(w, dpi, 0u64, h - scale_dpi(38, dpi))
+                out.fill(rr.x.to_f32(), rr.y.to_f32(), rr.w.to_f32(), rr.h.to_f32(), scale_dpi(9, dpi).to_f32(), p.card)
+                out.text(rr.x.to_f32(), rr.y.to_f32(), rr.w.to_f32(), rr.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_CENTER, p.accent, tr(d_locale(d), "network_settings"))
+            } else {
+                if kind == FLYOUT_POWER {
+                    out.text(pad, scale_dpi(12, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(22, dpi).to_f32(), scale_dpi(13, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, tr(d_locale(d), "power"))
+                    let label = if !d.power_battery { tr(d_locale(d), "plugged") } else { if d.power_charging { tr(d_locale(d), "charging") } else { tr(d_locale(d), "on_battery") } }
+                    let val = if d.power_pct >= 0 { battery_label(d.power_pct, if !d.power_battery { 0u8 } else { if d.power_charging { 2u8 } else { 1u8 } }) } else { "AC" }
+                    out.text(pad, scale_dpi(40, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(34, dpi).to_f32(), scale_dpi(24, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, val)
+                    out.text(pad, scale_dpi(74, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(22, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, label)
+                    if d.power_battery && d.power_pct >= 0 {
+                        let bx = pad
+                        let by = h.to_f32() - scale_dpi(26, dpi).to_f32()
+                        let bw = w.to_f32() - 2.0f32 * pad
+                        let bh = scale_dpi(6, dpi).to_f32()
+                        out.fill(bx, by, bw, bh, bh / 2.0f32, p.track)
+                        let fw = (bw * (d.power_pct.to_f32() / 100.0f32)).clamp(1.0f32, bw)
+                        out.fill(bx, by, fw, bh, bh / 2.0f32, if d.power_pct <= 20 && !d.power_charging { p.warn } else { p.accent })
+                    }
+                } else {
+                    if kind == FLYOUT_START {
+                        out.text(pad, scale_dpi(12, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(13, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, tr(d_locale(d), "apps"))
+                        if d.apps.len() == 0u64 {
+                            out.text(pad, scale_dpi(50, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, tr(d_locale(d), "no_apps"))
+                        }
+                        for i in 0..d.apps.len() {
+                            if i >= 9u64 { break }
+                            let r = flyout_app_row(w, dpi, i)
+                            out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), scale_dpi(9, dpi).to_f32(), p.card.alpha(0.6f32))
+                            out.text(r.x.to_f32() + scale_dpi(12, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(24, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, d.apps[i])
+                        }
+                    } else {
+                        if kind == FLYOUT_MENU {
+                            for i in 0..d.menu.len() {
+                                if i >= 10u64 { break }
+                                let r = flyout_menu_row(w, dpi, i)
+                                let item = d.menu[i]
+                                out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - scale_dpi(2, dpi).to_f32(), scale_dpi(9, dpi).to_f32(), p.card.alpha(0.55f32))
+                                out.text(r.x.to_f32() + scale_dpi(12, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(24, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, if item.danger { p.bad } else { p.text }, menu_label(d.locale, item))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = out.size()
+    out
+}
+
+
+test "flyout geometry sits inside its panel" {
+    let w = 640i32
+    let h = flyout_height(FLYOUT_CALENDAR, 96u32, 0u64, 0u64)
+    assert h == 330i32
+    let c0 = calendar_cell(w, h, 96u32, 0u64)
+    let c6 = calendar_cell(w, h, 96u32, 6u64)
+    assert c0.x == 12i32 && c6.x == 12 + 6 * ((w - 24) / 7)
+    assert c6.y == c0.y
+    let c41 = calendar_cell(w, h, 96u32, 41u64)
+    assert c41.y + c41.h <= h
+    let prev = calendar_nav(w, 96u32, -1)
+    let next = calendar_nav(w, 96u32, 1)
+    assert prev.x + prev.w < next.x
+    assert next.x + next.w <= w
+    let trk = slider_track(w, flyout_height(FLYOUT_VOLUME, 96u32, 0u64, 0u64), 96u32)
+    assert trk.x == 18i32 && trk.w == w - 36
+    assert slider_volume(0i32, trk.w) == 0i32
+    assert slider_volume(trk.w, trk.w) == 100i32
+    assert slider_volume(trk.w / 2, trk.w) == 50i32
+    let row0 = flyout_menu_row(w, 96u32, 0u64)
+    let row1 = flyout_menu_row(w, 96u32, 1u64)
+    assert row1.y == row0.y + 32
+    assert flyout_height(FLYOUT_START, 96u32, 0u64, 12u64) == 56 + 9 * 32 + 12
+    assert flyout_height(FLYOUT_MENU, 96u32, 9u64, 0u64) == 18 + 9 * 34 + 10
+}
+
+test "flyouts render content for every kind" {
+    let d = FlyoutData.empty()
+    assert render_flyout(640, 104, 96u32, FLYOUT_VOLUME, d).size() > 200u64
+    assert render_flyout(640, 330, 96u32, FLYOUT_CALENDAR, d).size() > 1000u64
+    assert render_flyout(640, 134, 96u32, FLYOUT_NETWORK, d).size() > 200u64
+    assert render_flyout(640, 130, 96u32, FLYOUT_POWER, d).size() > 200u64
+    let mut2 = FlyoutData {
+        volume: 42, muted: false, online: true, wireless: false, wifi_name: "",
+        power_pct: -1, power_battery: false, power_charging: false,
+        year: 2026u32, month: 1u32, today: 1u32,
+        menu: app_menu(false, true, false), apps: Vec.new<str>(),
+        accent: Option.Some(default_accent()), light: false, transparent: true,
+        tint: DEFAULT_TINT, appear: 1.0f32
+    }
+    let _ = mut2
+    assert render_flyout(640, 300, 96u32, FLYOUT_MENU, mut2).size() > 500u64
+    assert render_flyout(640, 100, 96u32, FLYOUT_NONE, d).size() == 0u64
+}

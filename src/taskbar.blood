@@ -78,13 +78,13 @@ priv fn TaskbarModel.show(mut m: TaskbarModel) -> Option<u32> {
 
 /// Whether a guard that saw its shell exit should restore the taskbar.
 /// A newer copy looks after the taskbar itself, so it must not be touched.
-priv fn guard_should_restore(another_shell_running: bool) -> bool {
+pub fn guard_should_restore(another_shell_running: bool) -> bool {
     !another_shell_running
 }
 
 /// Whether a shell that ended unexpectedly deserves an automatic restart.
 /// Normal exits (0) and restarts that lived less than a minute are left alone.
-priv fn guard_should_relaunch(exit_code: i32, lived_ms: u64) -> bool {
+pub fn guard_should_relaunch(exit_code: i32, lived_ms: u64) -> bool {
     let crash = exit_code == 101 || exit_code < 0
     crash && lived_ms > 60000u64
 }

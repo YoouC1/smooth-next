@@ -23,8 +23,12 @@ pub service WindowOs {
     /// Signal an already-running copy to show itself.
     fn signal_running() -> bool;
     fn current_pid() -> u32;
-    /// Start this executable as `--guard <pid>`, detached.
+    /// Start this executable detached as `--watch <pid>` (an intermediate that
+    /// exits instantly and launches `--guard <pid>`), so ending the shell's
+    /// process tree does not take the guard with it.
     fn launch_guard(pid: u32) -> bool;
+    /// Detached guard launcher.
+    fn run_watch(pid: u32) -> u8;
 }
 
 /// DirectComposition / Direct2D device lifetime.
