@@ -1,0 +1,300 @@
+/// Win32 declarations and the live layers of the OS boundary.
+namespace smooth_next
+
+// ---------------------------------------------------------------- structs
+
+@repr(C)
+pub struct WndClassExW {
+    cb_size: u32,
+    style: u32,
+    wnd_proc: u64,
+    cls_extra: i32,
+    wnd_extra: i32,
+    instance: u64,
+    icon: u64,
+    cursor: u64,
+    background: u64,
+    menu_name: u64,
+    class_name: u64,
+    icon_sm: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct Msg {
+    hwnd: u64,
+    message: u32,
+    wparam: u64,
+    lparam: i64,
+    time: u32,
+    x: i32,
+    y: i32,
+    private: u32
+}
+
+@repr(C)
+pub struct PaintStruct {
+    hdc: u64,
+    erase: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    restore: i32,
+    inc_update: i32,
+    reserved: [u8; 32]
+}
+
+@repr(C) @derive(Copy)
+pub struct WinRect { left: i32, top: i32, right: i32, bottom: i32 }
+
+// ---------------------------------------------------------------- imports
+
+extern service User32 {
+    fn wide_addr(@ptr s: [u16]) -> u64 = "smooth_next_wide_addr";
+    fn register_class(wc: WndClassExW) -> u16 = "RegisterClassExW";
+    fn create_window(ex: u32, @ptr cls: [u16], @ptr name: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn def_proc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 = "DefWindowProcW";
+    fn show_window(hwnd: u64, cmd: i32) -> i32 = "ShowWindow";
+    fn update_window(hwnd: u64) -> i32 = "UpdateWindow";
+    fn get_message(mut m: Msg, hwnd: u64, min: u32, max: u32) -> i32 = "GetMessageW";
+    fn translate(m: Msg) -> i32 = "TranslateMessage";
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageW";
+    fn post_quit(code: i32) = "PostQuitMessage";
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow";
+    fn find_window(@ptr cls: [u16], @ptr name: Option<[u16]>) -> u64 = "FindWindowW";
+    fn post_message(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i32 = "PostMessageW";
+    fn get_system_metrics(index: i32) -> i32 = "GetSystemMetrics";
+    fn dpi_for_system() -> u32 = "GetDpiForSystem";
+    fn set_dpi_awareness(ctx: i64) -> i32 = "SetProcessDpiAwarenessContext";
+    fn begin_paint(hwnd: u64, mut ps: PaintStruct) -> u64 = "BeginPaint";
+    fn end_paint(hwnd: u64, ps: PaintStruct) -> i32 = "EndPaint";
+    fn fill_rect(hdc: u64, r: WinRect, brush: u64) -> i32 = "FillRect";
+    fn get_client_rect(hwnd: u64, mut r: WinRect) -> i32 = "GetClientRect";
+    fn set_window_pos(hwnd: u64, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn message_box(hwnd: u64, @ptr text: [u16], @ptr caption: [u16], flags: u32) -> i32 = "MessageBoxW";
+}
+
+extern service Gdi32 {
+    fn solid_brush(color: u32) -> u64 = "CreateSolidBrush";
+    fn delete_object(obj: u64) -> i32 = "DeleteObject";
+}
+
+extern service Kernel32 {
+    fn module(name: u64) -> u64 = "GetModuleHandleW";
+    fn attach_console(pid: u32) -> i32 = "AttachConsole";
+    fn get_std_handle(which: u32) -> u64 = "GetStdHandle";
+    fn write_file(h: u64, buf: [u8], mut written: u32, overlapped: u64) -> i32 = "WriteFile";
+    fn module_file_name(module: u64, @ptr mut buf: [u16], size: u32) -> u32 = "GetModuleFileNameW";
+}
+
+extern service Syms {
+    @c_symbol("smooth_next_wndproc")
+    fn wndproc() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+}
+
+// ---------------------------------------------------------------- constants
+
+pub const WM_DESTROY: u32 = 0x0002u32
+pub const WM_CLOSE: u32 = 0x0010u32
+pub const WM_PAINT: u32 = 0x000Fu32
+pub const WM_LBUTTONUP: u32 = 0x0202u32
+
+pub const WS_POPUP: u32 = 0x80000000u32
+pub const WS_EX_TOPMOST: u32 = 0x00000008u32
+pub const WS_EX_TOOLWINDOW: u32 = 0x00000080u32
+pub const WS_EX_NOACTIVATE: u32 = 0x08000000u32
+pub const CS_HREDRAW_VREDRAW: u32 = 0x0003u32
+pub const SW_SHOWNOACTIVATE: i32 = 4
+pub const SW_SHOW: i32 = 5
+pub const SW_HIDE: i32 = 0
+
+pub const BAR_CLASS: str = "SmoothNextBar"
+/// Marks trial windows in the title so --quit and a second start can tell them apart.
+pub const BAR_TITLE: str = "Smooth Next"
+pub const BAR_TITLE_TRY: str = "Smooth Next (try)"
+
+/// Keeps a buffer alive until the end of the block (see defer keep).
+priv fn keep<T>(_v: T) {}
+
+/// UTF-16, NUL-terminated. Supplementary-plane characters become surrogate pairs.
+pub fn wide(s: str) -> Vec<u16> {
+    let out = Vec.new<u16>()
+    for c in s.chars() {
+        if c >= 0x10000u32 {
+            let v = c - 0x10000u32
+            out.push((0xD800u32 + (v >> 10u32)).to_u16())
+            out.push((0xDC00u32 + (v & 0x3FFu32)).to_u16())
+        } else {
+            out.push(c.to_u16())
+        }
+    }
+    out.push(0u16)
+    out
+}
+
+/// Decode NUL-terminated UTF-16 (unpaired surrogates become U+FFFD).
+pub fn from_wide(units: Vec<u16>) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = units.len()
+    loop (i: u64 = 0u64) {
+        if i >= n { break }
+        let u = units[i].to_u32()
+        if u == 0u32 { break }
+        let pair = u >= 0xD800u32 && u <= 0xDBFFu32 && i + 1u64 < n && units[i + 1u64] >= 0xDC00u16 && units[i + 1u64] <= 0xDFFFu16
+        if pair {
+            let cp = 0x10000u32 + ((u - 0xD800u32) << 10u32) + (units[i + 1u64].to_u32() - 0xDC00u32)
+            push_utf8(mut out, cp)
+            continue(i + 2u64)
+        }
+        if u >= 0xD800u32 && u <= 0xDFFFu32 {
+            push_utf8(mut out, 0xFFFDu32)
+        } else {
+            push_utf8(mut out, u)
+        }
+        continue(i + 1u64)
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+priv fn push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else {
+        if cp < 0x800u32 {
+            out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        } else {
+            if cp < 0x10000u32 {
+                out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+            } else {
+                out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+                out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+            }
+            out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        }
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+/// Write to the console this program was started from, if there is one.
+/// A GUI program has no console of its own; a redirected stdout still works.
+pub fn console_write(text: str) needs { smooth_next.Kernel32 } {
+    let _ = Kernel32.attach_console(0xFFFFFFFFu32)
+    let written = 0u32
+    let _ = Kernel32.write_file(Kernel32.get_std_handle(0xFFFFFFF5u32), std.bytes.of_str(text), mut written, 0u64)
+}
+
+/// Full path of this executable.
+pub fn exe_path() -> str needs { smooth_next.Kernel32 } {
+    let buf = Vec.filled<u16>(1024u64, 0u16)
+    let n = Kernel32.module_file_name(0u64, mut buf, 1024u32)
+    if n == 0u32 || n >= 1024u32 { return "" }
+    from_wide(buf)
+}
+
+// ---------------------------------------------------------------- window procedure
+
+@c_fn("smooth_next_wndproc")
+fn wndproc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 {
+    provide { smooth_next.User32, smooth_next.Gdi32 } {
+        if msg == WM_PAINT {
+            let ps = PaintStruct { hdc: 0u64, erase: 0, left: 0, top: 0, right: 0, bottom: 0, restore: 0, inc_update: 0, reserved: [0u8; 32] }
+            let hdc = User32.begin_paint(hwnd, mut ps)
+            let rc = WinRect { left: 0, top: 0, right: 0, bottom: 0 }
+            let _ = User32.get_client_rect(hwnd, mut rc)
+            // Milestone 1: a flat dark island. Glass, blur and springs arrive in Milestone 2.
+            let brush = Gdi32.solid_brush(0x00201C1Cu32)
+            let _ = User32.fill_rect(hdc, rc, brush)
+            let _ = Gdi32.delete_object(brush)
+            let _ = User32.end_paint(hwnd, ps)
+            0i64
+        } else {
+            if msg == WM_CLOSE {
+                let _ = User32.destroy(hwnd)
+                0i64
+            } else {
+                if msg == WM_DESTROY {
+                    User32.post_quit(0)
+                    0i64
+                } else {
+                    User32.def_proc(hwnd, msg, wp, lp)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- live layers
+
+pub layer WindowOs.Live: WindowOs needs { smooth_next.User32, smooth_next.Kernel32, smooth_next.Syms } {
+    fn quit_running() -> bool {
+            let cls = wide(BAR_CLASS)
+            let a = User32.find_window(cls.view_of(), Option.None)
+            defer keep(cls)
+            if a == 0u64 { return false }
+            let _ = User32.post_message(a, WM_CLOSE, 0u64, 0i64)
+            true
+    }
+
+    fn run_bar(trial: bool) -> u8 {
+            let _ = User32.set_dpi_awareness(-4i64)
+            let inst = Kernel32.module(0u64)
+            let cls = wide(BAR_CLASS)
+            let title = wide(if trial { BAR_TITLE_TRY } else { BAR_TITLE })
+            defer keep(cls)
+            defer keep(title)
+            let wc = WndClassExW {
+                cb_size: 80u32, style: CS_HREDRAW_VREDRAW, wnd_proc: std.ffi.CFn.raw(Syms.wndproc()),
+                cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0u64, cursor: 0u64,
+                background: 0u64, menu_name: 0u64, class_name: User32.wide_addr(cls.view_of()), icon_sm: 0u64
+            }
+            if User32.register_class(wc) == 0u16 { return 1u8 }
+            let dpi = User32.dpi_for_system()
+            let sw = User32.get_system_metrics(0)
+            let sh = User32.get_system_metrics(1)
+            let r = bar_rect(sw, sh, dpi, Edge.Bottom)
+            let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, r.x, r.y, r.w, r.h, 0u64, 0u64, inst, 0u64)
+            if hwnd == 0u64 { return 1u8 }
+            let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
+            let _ = User32.update_window(hwnd)
+            let m = Msg { hwnd: 0u64, message: 0u32, wparam: 0u64, lparam: 0i64, time: 0u32, x: 0, y: 0, private: 0u32 }
+            loop {
+                let got = User32.get_message(mut m, 0u64, 0u32, 0u32)
+                if got <= 0 { break }
+                let _ = User32.translate(m)
+                let _ = User32.dispatch(m)
+            }
+            0u8
+    }
+}
+
+/// Milestone 1: the taskbar is never hidden yet, so showing it is all restore needs.
+/// Milestone 2 replaces this with the real Shell_TrayWnd handling and remembers
+/// the previous auto-hide state.
+pub layer TaskbarOs.Live: TaskbarOs needs { smooth_next.User32 } {
+    fn hide() -> bool { true }
+    fn show() -> bool {
+            let cls = wide("Shell_TrayWnd")
+            let h = User32.find_window(cls.view_of(), Option.None)
+            defer keep(cls)
+            if h != 0u64 { let _ = User32.show_window(h, SW_SHOW) }
+            let sec = wide("Shell_SecondaryTrayWnd")
+            let s = User32.find_window(sec.view_of(), Option.None)
+            defer keep(sec)
+            if s != 0u64 { let _ = User32.show_window(s, SW_SHOW) }
+            true
+    }
+    fn visible() -> bool { true }
+}
+
+/// Milestone 2 brings DirectComposition. Until then the bar is painted with GDI.
+pub layer CompositorOs.Live: CompositorOs {
+    fn start() -> bool { true }
+    fn stop() {}
+}
+
+pub layer UpdaterOs.Live: UpdaterOs {
+    fn stage(_version: str) -> bool { false }
+    fn commit() -> bool { false }
+    fn rollback() -> bool { false }
+}

@@ -1,0 +1,42 @@
+/// Bar geometry in physical pixels. Pure, unit-tested.
+namespace smooth_next
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32
+}
+
+pub const BAR_HEIGHT: i32 = 56
+pub const BAR_MARGIN: i32 = 12
+pub const BAR_MIN_WIDTH: i32 = 320
+pub const BAR_MAX_WIDTH: i32 = 960
+
+/// Scale a 96-DPI length to the monitor DPI, rounded to nearest.
+pub fn scale_dpi(px: i32, dpi: u32) -> i32 {
+    if dpi == 0u32 { return px }
+    let n = px.to_i64() * dpi.to_i64()
+    let half = if n >= 0i64 { 48i64 } else { -48i64 }
+    ((n + half) / 96i64).to_i32()
+}
+
+/// The bar: centred horizontally, margin away from the bottom (or top) edge.
+/// Width is a third of the screen, clamped, and never wider than the screen.
+pub fn bar_rect(screen_w: i32, screen_h: i32, dpi: u32, edge: Edge) -> Rect {
+    let h = scale_dpi(BAR_HEIGHT, dpi)
+    let m = scale_dpi(BAR_MARGIN, dpi)
+    let want = screen_w / 3
+    let lo = scale_dpi(BAR_MIN_WIDTH, dpi)
+    let hi = scale_dpi(BAR_MAX_WIDTH, dpi)
+    let w = want
+    if w < lo { w = lo }
+    if w > hi { w = hi }
+    let room = screen_w - 2 * m
+    if w > room { w = room }
+    if w < 1 { w = 1 }
+    let x = (screen_w - w) / 2
+    let y = if edge is .Top { m } else { screen_h - h - m }
+    Rect { x: x, y: y, w: w, h: h }
+}

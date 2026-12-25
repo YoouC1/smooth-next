@@ -1,0 +1,20 @@
+# Build output (rebuilt by CI and releases)
+/dist/
+/out/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+*.o
+
+# Blood workspace cache (0.0.23 keeps it outside the checkout by default)
+.blood/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store

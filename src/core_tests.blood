@@ -1,0 +1,217 @@
+/// Unit tests for the pure core and the OS boundary, run on any host.
+namespace smooth_next
+
+fn args_of(a: str) -> Vec<str> {
+    let v = Vec.new<str>()
+    if a != "" { v.push(a.clone()) }
+    v
+}
+
+test "no option starts the shell" {
+    assert parse_args(Vec.new<str>()) is .Run
+}
+
+test "every public flag parses" {
+    assert parse_args(args_of("--try")) is .Try
+    assert parse_args(args_of("--install")) is .Install
+    assert parse_args(args_of("--uninstall")) is .Uninstall
+    assert parse_args(args_of("--quit")) is .Quit
+    assert parse_args(args_of("--restore")) is .Restore
+    assert parse_args(args_of("--version")) is .Version
+    assert parse_args(args_of("-V")) is .Version
+    assert parse_args(args_of("--help")) is .Help
+    assert parse_args(args_of("-h")) is .Help
+    assert parse_args(args_of("/?")) is .Help
+}
+
+test "guard takes a process id" {
+    let a = Vec.new<str>()
+    a.push("--guard")
+    a.push("4242")
+    assert parse_args(a) is .Guard { pid: 4242u32 }
+    let b = Vec.new<str>()
+    b.push("--guard")
+    assert parse_args(b) is .Unknown
+    let c = Vec.new<str>()
+    c.push("--guard")
+    c.push("zero")
+    assert parse_args(c) is .Unknown
+    let d = Vec.new<str>()
+    d.push("--guard")
+    d.push("0")
+    assert parse_args(d) is .Unknown
+}
+
+test "unknown options are refused" {
+    assert parse_args(args_of("--frobnicate")) is .Unknown
+    assert parse_args(args_of("-try")) is .Unknown
+    assert parse_args(args_of("--TRY")) is .Unknown
+}
+
+test "version line is exact" {
+    assert version_line() == "Smooth Next 0.1.0\n"
+    let h = help_text()
+    assert h.contains("--try") && h.contains("--install") && h.contains("--uninstall") && h.contains("--quit") && h.contains("--restore")
+}
+
+test "bar is centred at the bottom" {
+    let r = bar_rect(1920, 1080, 96u32, Edge.Bottom)
+    assert r.w == 640 && r.h == 56
+    assert r.x == (1920 - 640) / 2
+    assert r.y == 1080 - 56 - 12
+    assert r.x * 2 + r.w == 1920
+}
+
+test "bar can sit at the top" {
+    let r = bar_rect(1920, 1080, 96u32, Edge.Top)
+    assert r.y == 12
+    assert r.x == 640
+}
+
+test "bar scales with DPI and clamps" {
+    let r = bar_rect(3840, 2160, 192u32, Edge.Bottom)
+    assert r.h == 112
+    assert r.w == 1280
+    assert r.y == 2160 - 112 - 24
+    let small = bar_rect(800, 600, 96u32, Edge.Bottom)
+    assert small.w == 320
+    let tiny = bar_rect(200, 200, 96u32, Edge.Bottom)
+    assert tiny.w == 200 - 24
+    assert tiny.x == 12
+    assert scale_dpi(56, 144u32) == 84
+    assert scale_dpi(56, 0u32) == 56
+}
+
+test "utf-16 round trip" {
+    let w = wide("Smooth Next")
+    assert w.len() == 12u64 && w[11] == 0u16
+    assert from_wide(w) == "Smooth Next"
+    let zh = wide("平滑")
+    assert from_wide(zh) == "平滑"
+    let emoji = wide("a\u{1F600}")
+    assert emoji.len() == 4u64
+    assert from_wide(emoji) == "a\u{1F600}"
+}
+
+test "install paths" {
+    assert install_dir("C:\\Users\\me\\AppData\\Local") == "C:\\Users\\me\\AppData\\Local\\Programs\\Smooth Next"
+    assert install_exe("C:\\Users\\me\\AppData\\Local\\") == "C:\\Users\\me\\AppData\\Local\\Programs\\Smooth Next\\smooth.exe"
+    assert same_path("C:\\A\\smooth.exe", "c:\\a\\SMOOTH.EXE")
+    assert !same_path("C:\\A\\smooth.exe", "C:\\B\\smooth.exe")
+}
+
+// ------------------------------------------------ in-memory OS layers
+
+@derive(Copy)
+priv struct FakeDesktop {
+    taskbar_visible: bool = true,
+    hides: u64 = 0,
+    shows: u64 = 0,
+    bars_started: u64 = 0,
+    trial_runs: u64 = 0,
+    compositor_on: bool = false,
+    compositor_starts: u64 = 0,
+    compositor_stops: u64 = 0,
+    quits: u64 = 0
+}
+
+priv layer FakeTaskbar(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): TaskbarOs {
+    fn hide() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| {
+            d.taskbar_visible = false
+            d.hides += 1
+        })
+        true
+    }
+    fn show() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| {
+            d.taskbar_visible = true
+            d.shows += 1
+        })
+        true
+    }
+    fn visible() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| d.taskbar_visible)
+    }
+}
+
+priv layer FakeWindows(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): WindowOs {
+    fn quit_running() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| { d.quits += 1 })
+        true
+    }
+    fn run_bar(trial: bool) -> u8 {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| {
+            d.bars_started += 1
+            if trial { d.trial_runs += 1 }
+        })
+        0u8
+    }
+}
+
+priv layer FakeCompositor(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): CompositorOs {
+    fn start() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| {
+            d.compositor_on = true
+            d.compositor_starts += 1
+        })
+        true
+    }
+    fn stop() {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| {
+            d.compositor_on = false
+            d.compositor_stops += 1
+        })
+    }
+}
+
+fn snapshot(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>) -> FakeDesktop {
+    std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| d)
+}
+
+test "normal start hides the taskbar while running and restores it on exit" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop {})
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert start_shell(false) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.hides == 1u64
+    assert d.bars_started == 1u64 && d.trial_runs == 0u64
+    assert d.taskbar_visible
+    assert d.compositor_starts == 1u64 && d.compositor_stops == 1u64 && !d.compositor_on
+}
+
+test "trial start never touches the taskbar" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop {})
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert start_shell(true) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.hides == 0u64 && d.shows == 0u64
+    assert d.trial_runs == 1u64
+    assert d.taskbar_visible
+}
+
+test "start repairs a taskbar left hidden by a crashed copy" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop { taskbar_visible: false })
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert start_shell(false) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.shows >= 2u64
+    assert d.taskbar_visible
+}
+
+test "restore is idempotent" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop { taskbar_visible: false })
+    provide { FakeTaskbar(desk) } {
+        assert restore_taskbar()
+        assert restore_taskbar()
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.taskbar_visible && d.shows == 2u64 && d.hides == 0u64
+}

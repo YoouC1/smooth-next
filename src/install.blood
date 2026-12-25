@@ -1,0 +1,95 @@
+/// Per-user installation. Everything is written under the current user and can be undone.
+/// Milestone 1: copy to %LOCALAPPDATA%\Programs\Smooth Next\smooth.exe, Start menu shortcut
+/// and the Installed apps entry follow in Milestone 2.
+namespace smooth_next
+
+pub const INSTALL_DIR: str = "Programs\\Smooth Next"
+pub const INSTALL_EXE: str = "smooth.exe"
+
+/// Join Windows path parts with backslashes.
+pub fn win_join(a: str, b: str) -> str {
+    if a.ends_with("\\") {
+        let s = a.clone()
+        s.push(b)
+        return s
+    }
+    let s = a.clone()
+    s.push("\\")
+    s.push(b)
+    s
+}
+
+pub fn install_dir(local_app_data: str) -> str {
+    win_join(local_app_data, INSTALL_DIR)
+}
+
+pub fn install_exe(local_app_data: str) -> str {
+    win_join(install_dir(local_app_data), INSTALL_EXE)
+}
+
+/// Case-insensitive path comparison, as Windows compares paths.
+pub fn same_path(a: str, b: str) -> bool {
+    a.len() == b.len() && lower_ascii(a) == lower_ascii(b)
+}
+
+priv fn lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 { out.push_byte((c + 32u32).to_u8()) } else {
+            if c < 128u32 { out.push_byte(c.to_u8()) } else { push_utf8_raw(mut out, c) }
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? s.clone()
+}
+
+priv fn push_utf8_raw(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+    } else {
+        if cp < 0x10000u32 {
+            out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        } else {
+            out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+            out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        }
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+    }
+    out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+}
+
+pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next.Kernel32, smooth_next.WindowOs, smooth_next.TaskbarOs } {
+    fn install() -> bool {
+            let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+            if local == "" { return false }
+            let from = exe_path()
+            if from == "" { return false }
+            let dir = install_dir(local)
+            let to = install_exe(local)
+            if same_path(from, to) { return true }
+            // Replace a running installed copy.
+            let _ = WindowOs.quit_running()
+            try {
+                std.sys.Fs.make_dir_all(dir)?
+                let _ = std.sys.Fs.copy_file(from, to)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+    }
+
+    fn uninstall() -> bool {
+            let _ = WindowOs.quit_running()
+            let _ = TaskbarOs.show()
+            let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+            if local == "" { return false }
+            let to = install_exe(local)
+            try {
+                if std.sys.Fs.exists(to)? && !same_path(exe_path(), to) {
+                    std.sys.Fs.remove(to)?
+                }
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+    }
+}

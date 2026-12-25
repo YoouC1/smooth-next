@@ -1,0 +1,43 @@
+/// Entry point and command dispatch.
+namespace smooth_next
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, smooth_next.Kernel32, smooth_next.User32, smooth_next.Gdi32, smooth_next.Syms, smooth_next.TaskbarOs.Live, smooth_next.WindowOs.Live, smooth_next.CompositorOs.Live, smooth_next.InstallOs.Live } {
+        let cmd = parse_args(std.os.args())
+        match cmd {
+            .Version => {
+                console_write(version_line())
+                0u8
+            },
+            .Help => {
+                console_write(help_text())
+                0u8
+            },
+            .Unknown => {
+                let msg = "unknown option\n"
+                msg.push(help_text())
+                console_write(msg)
+                2u8
+            },
+            .Run => start_shell(false),
+            .Try => start_shell(true),
+            .Quit => {
+                let _ = WindowOs.quit_running()
+                0u8
+            },
+            .Restore => {
+                if restore_taskbar() { 0u8 } else { 1u8 }
+            },
+            .Guard { pid: _ } => {
+                // Milestone 2: wait for the shell process, then restore. For now restore at once.
+                if restore_taskbar() { 0u8 } else { 1u8 }
+            },
+            .Install => {
+                if InstallOs.install() { 0u8 } else { 1u8 }
+            },
+            .Uninstall => {
+                if InstallOs.uninstall() { 0u8 } else { 1u8 }
+            },
+        }
+    }
+}

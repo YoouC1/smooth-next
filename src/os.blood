@@ -1,0 +1,63 @@
+/// The OS boundary. Everything that touches the desktop goes through these services,
+/// so crash-safety (--guard), restore, install and update rollback can be tested
+/// against in-memory layers without a live desktop.
+namespace smooth_next
+
+/// The Windows taskbar(s): Shell_TrayWnd and Shell_SecondaryTrayWnd.
+pub service TaskbarOs {
+    fn hide() -> bool;
+    fn show() -> bool;
+    fn visible() -> bool;
+}
+
+/// Shell windows, the single-instance channel and process lifetime.
+pub service WindowOs {
+    /// Ask the running copy to quit. True when a running copy was found.
+    fn quit_running() -> bool;
+    /// Create the bar window and run the message loop until it closes.
+    fn run_bar(trial: bool) -> u8;
+}
+
+/// DirectComposition / Direct2D device lifetime (Milestone 2).
+pub service CompositorOs {
+    fn start() -> bool;
+    fn stop();
+}
+
+/// Self-update staging and rollback (Milestone 4).
+pub service UpdaterOs {
+    fn stage(version: str) -> bool;
+    fn commit() -> bool;
+    fn rollback() -> bool;
+}
+
+/// Per-user installation: files, Start menu shortcut, Installed apps entry, autostart.
+pub service InstallOs {
+    fn install() -> bool;
+    fn uninstall() -> bool;
+}
+
+/// Bring the Windows taskbar back, whatever state it was left in. Idempotent.
+pub fn restore_taskbar() -> bool needs { smooth_next.TaskbarOs } {
+    TaskbarOs.show()
+}
+
+/// Start the shell. In trial mode the taskbar is never touched.
+/// Outside trial mode the taskbar is hidden only after the bar exists, and it is
+/// shown again before this returns, so a normal exit never leaves it hidden.
+pub fn start_shell(trial: bool) -> u8 needs { smooth_next.TaskbarOs, smooth_next.WindowOs, smooth_next.CompositorOs } {
+    if !trial {
+        // A copy that ended badly may have left the taskbar hidden.
+        let _ = TaskbarOs.show()
+    }
+    let composed = CompositorOs.start()
+    if !trial && composed {
+        let _ = TaskbarOs.hide()
+    }
+    let code = WindowOs.run_bar(trial)
+    if !trial {
+        let _ = TaskbarOs.show()
+    }
+    CompositorOs.stop()
+    code
+}

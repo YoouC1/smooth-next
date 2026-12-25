@@ -1,0 +1,5 @@
+/// Smooth Next: one package, pinned to Blood 0.0.23.
+Workspace {
+    members: ["."]
+    toolchain: "0.0.23"
+}
