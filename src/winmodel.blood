@@ -286,7 +286,7 @@ pub fn hide_mode_of(s: str) -> HideMode {
 /// Whether the bar should be hidden right now.
 /// `fullscreen` is on this monitor, `reached` means a window touches the bar edge,
 /// `revealed` means the pointer is at the edge and pulled the bar out.
-pub fn bar_hidden(mode: HideMode, fullscreen: bool, reached: bool, revealed: bool) -> bool {
+priv fn bar_hidden(mode: HideMode, fullscreen: bool, reached: bool, revealed: bool) -> bool {
     if fullscreen { return true }
     match mode {
         .Never => false,
@@ -327,7 +327,7 @@ pub struct MenuItem {
     pub danger: bool
 }
 
-pub fn app_menu(app_pinned: bool, running: bool, is_explorer: bool) -> Vec<MenuItem> {
+priv fn app_menu(app_pinned: bool, running: bool, is_explorer: bool) -> Vec<MenuItem> {
     let v = Vec.new<MenuItem>()
     v.push(MenuItem { id: 1u32, label: "Open", danger: false })
     v.push(MenuItem { id: 2u32, label: "New window", danger: false })

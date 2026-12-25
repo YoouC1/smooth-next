@@ -110,6 +110,8 @@ extern service SmoothC {
     fn wait_exit_code(pid: i32) -> i32 = "sn_wait_exit_code";
     fn process_lived_ms(pid: i32) -> i32 = "sn_process_lived_ms";
     fn proc_alive(pid: i32) -> i32 = "sn_proc_alive";
+    fn image_running(@ptr path: [u16]) -> i32 = "sn_image_running";
+    fn stop_image(@ptr path: [u16]) -> i32 = "sn_stop_image";
     fn spawn(@ptr path: [u16], @ptr args: [u16], hidden: i32) -> i32 = "sn_spawn";
     fn spawn_detached(@ptr path: [u16], @ptr args: [u16]) -> i32 = "sn_spawn_detached";
     fn shell_cmd(@ptr line: [u16]) -> i32 = "sn_shell_cmd";
@@ -686,7 +688,7 @@ fn refresh_status(mut snap: Snapshot) needs { smooth_next.SmoothC, smooth_next.K
     }
 }
 
-fn base_snapshot(dpi: u32, trial: bool, cfg: Config, dark: bool, accent: Option<Color>, transparent: bool, locale: u8) -> Snapshot {
+priv fn base_snapshot(dpi: u32, trial: bool, cfg: Config, dark: bool, accent: Option<Color>, transparent: bool, locale: u8) -> Snapshot {
     Snapshot {
         dpi: dpi, trial: trial, time: "", date: "",
         volume: 0, muted: false, online: false,
@@ -696,6 +698,7 @@ fn base_snapshot(dpi: u32, trial: bool, cfg: Config, dark: bool, accent: Option<
     }
 }
 
+@derive(Copy)
 struct SceneGeom {
     bar_w: i32,
     bar_h: i32,
@@ -1474,7 +1477,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, 0.0f32, geom.bar_oy.to_f32(), snap)
                 let scene = DisplayList.new()
                 if flyout != 0u32 {
-                    let fd = make_fly_data(snap, menu_items.clone(), start_names.clone(), cal_year, cal_month, cal_today, appear.value(now))
+                    let fd = make_fly_data(snap, menu_items, start_names, cal_year, cal_month, cal_today, appear.value(now))
                     let fdl = render_flyout(geom.bar_w, geom.fly_h, dpi, flyout, fd)
                     scene.append(fdl)
                 }

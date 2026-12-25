@@ -162,8 +162,20 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
     }
 
     fn uninstall() -> bool {
+        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        let roaming = std.sys.Env.var("APPDATA") ?? ""
+        let dir = install_dir(local)
+        let to = install_exe(local)
+        let to_w = wide(to)
+        defer keep(to_w)
+        // Ask the bar to close gracefully, then give it a moment to exit and restore the taskbar.
         let _ = WindowOs.quit_running()
-        SmoothC.sleep(200u32)
+        if local != "" {
+            for _ in 0..15 {
+                if SmoothC.image_running(to_w.view_of()) == 0 { break }
+                SmoothC.sleep(100u32)
+            }
+        }
         // Stop our detached guard/watch helpers so the installed exe can be replaced or removed.
         let dd = data_dir()
         if dd != "" {
@@ -178,13 +190,19 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
             let _ = try { if std.sys.Fs.exists(gp)? { std.sys.Fs.remove(gp)? }; true } catch { std.sys.IoError { .. } => false }
             let _ = try { if std.sys.Fs.exists(wp)? { std.sys.Fs.remove(wp)? }; true } catch { std.sys.IoError { .. } => false }
         }
-        SmoothC.sleep(300u32)
+        // Anything still running from the installed copy (a bar that has not created its
+        // window yet, or a guard/watch helper) is stopped by executable path, and we wait
+        // until no other process holds the installed smooth.exe.
+        if local != "" {
+            for _ in 0..30 {
+                if SmoothC.image_running(to_w.view_of()) == 0 { break }
+                let _ = WindowOs.quit_running()
+                let _ = SmoothC.stop_image(to_w.view_of())
+                SmoothC.sleep(100u32)
+            }
+        }
         let _ = TaskbarOs.show()
-        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
-        let roaming = std.sys.Env.var("APPDATA") ?? ""
         if local == "" { return false }
-        let dir = install_dir(local)
-        let to = install_exe(local)
         // Remove shortcut, registry entries and autostart.
         if roaming != "" {
             let lnk = shortcut_path(roaming)
@@ -199,15 +217,18 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
         let _ = SmoothC.reg_delete(run.view_of(), run_val.view_of())
         let _ = SmoothC.reg_delete_tree(key.view_of())
         let from = exe_path()
-        if same_path(from, to) {
+        let self_installed = same_path(from, to)
+        if self_installed {
             // A running program cannot delete itself: let cmd.exe do it a moment later.
             let cmd = wide(self_delete_command(to, dir))
             defer keep(cmd)
             let _ = SmoothC.shell_cmd(cmd.view_of())
-            // The shell command removes the file; the directory is cleaned above.
-            let _ = cmd
-        } else {
-            for _ in 0..20 {
+        }
+        // Delete the installed exe when uninstalling from any other location, retrying and
+        // stopping any installed process that started late and still holds the file.
+        // A self-uninstall must exit promptly so its delayed delete runs after this process is gone.
+        if !self_installed {
+            for _ in 0..40 {
                 let gone = try {
                     if std.sys.Fs.exists(to)? { std.sys.Fs.remove(to)? }
                     true
@@ -215,13 +236,22 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
                     std.sys.IoError { .. } => false
                 }
                 if gone { break }
+                let _ = SmoothC.stop_image(to_w.view_of())
                 SmoothC.sleep(100u32)
             }
         }
         let dir_w = wide(dir)
         defer keep(dir_w)
-        let _ = SmoothC.remove_dir_if_empty(dir_w.view_of())
-        true
+        for _ in 0..10 {
+            if SmoothC.remove_dir_if_empty(dir_w.view_of()) != 0 { break }
+            let present = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+            if !present { break }
+            if self_installed { break }
+            SmoothC.sleep(100u32)
+        }
+        let still = try { std.sys.Fs.exists(to)? } catch { std.sys.IoError { .. } => false }
+        if self_installed { return true }
+        !still
     }
 }
 

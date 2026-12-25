@@ -1497,3 +1497,67 @@ int sn_running_wine(void) {
     if (!m) return 0;
     return GetProcAddress(m, "wine_get_version") ? 1 : 0;
 }
+
+/* ---------------------------------------------------------------- uninstall helpers */
+extern HANDLE WINAPI CreateToolhelp32Snapshot(DWORD, DWORD);
+extern BOOL WINAPI Process32FirstW(HANDLE, void *);
+extern BOOL WINAPI Process32NextW(HANDLE, void *);
+extern BOOL WINAPI QueryFullProcessImageNameW(HANDLE, DWORD, LPWSTR, DWORD *);
+
+typedef struct {
+    DWORD dwSize; DWORD cntUsage; DWORD th32ProcessID; u32 pad0;
+    u64 th32DefaultHeapID; DWORD th32ModuleID; DWORD cntThreads;
+    DWORD th32ParentProcessID; i32 pcPriClassBase; DWORD dwFlags;
+    u16 szExeFile[260];
+} SN_PE32W;
+
+static u16 sn_lower(u16 c) { return (c >= 'A' && c <= 'Z') ? (u16)(c + 32) : c; }
+
+static int sn_path_eq(const u16 *a, const u16 *b) {
+    while (*a && *b) {
+        u16 x = sn_lower(*a), y = sn_lower(*b);
+        if (x == '/') x = '\\';
+        if (y == '/') y = '\\';
+        if (x != y) return 0;
+        a++; b++;
+    }
+    return *a == 0 && *b == 0;
+}
+
+/* Visit every process whose executable is `path`, except this process.
+ * mode 0: count them. mode 1: terminate them (and wait briefly for exit). */
+static int sn_image_procs(const u16 *path, int mode) {
+    if (!path || !*path) return 0;
+    HANDLE snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+    if (!snap || snap == (HANDLE)(i64)-1) return 0;
+    SN_PE32W pe;
+    for (usize i = 0; i < sizeof pe; i++) ((u8 *)&pe)[i] = 0;
+    pe.dwSize = (DWORD)sizeof pe;
+    DWORD self = GetCurrentProcessId();
+    int n = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == self || pe.th32ProcessID == 0) continue;
+            HANDLE p = OpenProcess(0x1000 | 0x0001 | 0x00100000, 0, pe.th32ProcessID);
+            if (!p) continue;
+            u16 buf[1024];
+            DWORD cap = 1024;
+            if (QueryFullProcessImageNameW(p, 0, buf, &cap) && sn_path_eq(buf, path)) {
+                n++;
+                if (mode == 1) {
+                    TerminateProcess(p, 0);
+                    WaitForSingleObject(p, 3000);
+                }
+            }
+            CloseHandle(p);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return n;
+}
+
+/* Number of other running processes whose executable file is `path`. */
+int sn_image_running(const u16 *path) { return sn_image_procs(path, 0); }
+
+/* Terminate every other process running `path` (bar, --guard and --watch helpers). */
+int sn_stop_image(const u16 *path) { return sn_image_procs(path, 1); }
