@@ -6,9 +6,24 @@ Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://githu
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.1.0, Milestone 1.** The Windows program starts, parses every option, opens the frameless bar window
-> at the bottom centre of the screen, and can be installed and removed per user. The glass look, taskbar
-> replacement, tray and pills arrive in Milestones 2 to 4 (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> **State: 0.2.0, Milestone 2.** The Windows program is a real taskbar replacement: a glass bar painted with
+> DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
+> closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
+> tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
+> Installer, Start Menu shortcut, *Installed apps* entry and autostart are wired. Launcher, Alt+Tab, clipboard,
+> screenshots, settings, i18n and self-update arrive in Milestones 3 and 4 (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+
+## What is in this build
+
+- **Glass bar** — DirectComposition swap chain attached to a frameless topmost bar window, DWM rounded corners and acrylic backdrop on Windows 11, Direct2D/DirectWrite painting (Segoe UI, HiDPI aware) and a full GDI fallback (used automatically under Wine or when D2D fails). WARP by default to keep GPU driver memory at zero.
+- **Motion** — closed-form springs (under-, critically- and over-damped), interruptible without jumps, with motion tokens and a reduced-motion switch.
+- **Desktop bar content** — running apps enumerated with `EnumWindows` (icons from the windows, click to focus/restore/minimize), pinned apps (Explorer, Notepad, Terminal), and live pills: locale-aware clock/date (EN/ZH/PL), CoreAudio master volume (click mute, scroll to change), network status and battery/power status.
+- **Taskbar replacement** — hides `Shell_TrayWnd`/`Shell_SecondaryTrayWnd` outside `--try`, saves a restore record before hiding (`%LOCALAPPDATA%\Smooth Next\taskbar.txt`), re-hides after Explorer restarts (`TaskbarCreated`), handles display/DPI/top-or-bottom changes, and restores the taskbar on every exit. `--restore` does the same by hand.
+- **Single instance and guard** — `Local\SmoothNextSingleInstance` mutex: a second launch signals the running bar and exits. The shell starts `smooth.exe --guard <pid>` detached; the guard waits on the process handle and restores the taskbar if the shell dies unexpectedly (unless a newer copy is already running).
+- **Tray** — notification-area icon with a context menu (show bar, restore taskbar, quit).
+- **Install / uninstall** — per-user copy in `%LOCALAPPDATA%\Programs\Smooth Next\smooth.exe`, Start Menu shortcut via `IShellLinkW`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SmoothNext` entry, Run-key autostart, clean removal and delayed self-deletion of the installed exe.
+
+Release size at Milestone 2: **398848 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
 
 ## Install (Windows 11, one line)
 
@@ -34,6 +49,7 @@ Or download `smooth.exe` from the [Releases](https://github.com/YoouC1/smooth-ne
 ```text
 smooth [option]
   (nothing)     start, taking the place of the Windows taskbar
+                env: SMOOTH_NEXT_EDGE=top|bottom, SMOOTH_NEXT_ACCENT=#rrggbb
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy and bring the Windows taskbar back
@@ -51,6 +67,7 @@ Needs Blood 0.0.23 (pinned in `workspace.blood`).
 
 ```powershell
 blood check
+blood lint
 blood test
 blood build --release -o dist/smooth.exe
 .\dist\smooth.exe --version
@@ -59,8 +76,11 @@ blood build --release -o dist/smooth.exe
 From Linux, cross-compile with the Windows SDK import libraries on `LIB`:
 
 ```sh
+export LIB="/workspace/smooth-win-probe/xwin/sdk/sdk/lib/um/x86_64;/workspace/smooth-win-probe/xwin/sdk/sdk/lib/ucrt/x86_64;/workspace/smooth-win-probe/xwin/sdk/crt/lib/x86_64"
 blood build --release --target windows-x64 -o dist/smooth.exe
 ```
+
+The single C file, `native/smooth_win.c`, holds only thin Win32/COM boilerplate (DirectComposition/Direct2D/DirectWrite, CoreAudio, shell link, registry, tray, window enumeration). All layout, motion, colour, text, policy and tests are Blood.
 
 ## Licence
 

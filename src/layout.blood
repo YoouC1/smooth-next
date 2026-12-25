@@ -1,0 +1,126 @@
+/// Bar layout: where the app island, pinned apps and the system pills sit.
+/// All output is in physical pixels relative to the bar window. Pure.
+namespace smooth_next
+
+pub const KIND_APP: u32 = 1u32
+pub const KIND_PIN: u32 = 2u32
+pub const KIND_CLOCK: u32 = 3u32
+pub const KIND_AUDIO: u32 = 4u32
+pub const KIND_NET: u32 = 5u32
+pub const KIND_POWER: u32 = 6u32
+
+@derive(Copy, Show)
+pub struct Region {
+    pub id: u32,
+    pub kind: u32,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32
+}
+
+pub fn Region.contains(r: Region, px: i32, py: i32) -> bool {
+    px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
+}
+
+@derive(Show)
+pub struct BarLayout {
+    pub bar_w: i32,
+    pub bar_h: i32,
+    pub dpi: u32,
+    pub apps_island: Option<Rect>,
+    pub pins_island: Option<Rect>,
+    pub apps: Vec<Region>,
+    pub pins: Vec<Region>,
+    pub clock: Region,
+    pub audio: Region,
+    pub net: Region,
+    pub power: Region,
+    pub has_power: bool
+}
+
+/// Find the first region under a point.
+pub fn BarLayout.hit(l: BarLayout, px: i32, py: i32) -> Option<Region> {
+    for i in 0..l.apps.len() {
+        if l.apps[i].contains(px, py) { return Option.Some(l.apps[i]) }
+    }
+    for i in 0..l.pins.len() {
+        if l.pins[i].contains(px, py) { return Option.Some(l.pins[i]) }
+    }
+    if l.clock.contains(px, py) { return Option.Some(l.clock) }
+    if l.audio.contains(px, py) { return Option.Some(l.audio) }
+    if l.net.contains(px, py) { return Option.Some(l.net) }
+    if l.has_power && l.power.contains(px, py) { return Option.Some(l.power) }
+    Option.None
+}
+
+/// Lay out a bar of this size. Apps sit on the left, pills on the right.
+pub fn bar_layout(bar_w: i32, bar_h: i32, dpi: u32, apps_n: u64, pins_n: u64, has_power: bool) -> BarLayout {
+    let pad = scale_dpi(6, dpi)
+    let gap = scale_dpi(6, dpi)
+    let inner = scale_dpi(4, dpi)
+    let ih = bar_h - 2 * pad
+    let ih = if ih < 8 { bar_h } else { ih }
+    let y = if bar_h - 2 * pad < 8 { 0 } else { pad }
+    let btn_w = scale_dpi(38, dpi)
+    let pill_w = scale_dpi(74, dpi)
+    let clock_w = scale_dpi(128, dpi)
+    let power_w = scale_dpi(74, dpi)
+
+    // Right side, from the edge inwards: power, net, audio, clock.
+    let right = bar_w - pad
+    let power_w_eff = if has_power { power_w } else { 0 }
+    let power_x = if has_power { right - power_w_eff } else { right }
+    let power_r = Region { id: 0u32, kind: KIND_POWER, x: power_x, y: y, w: power_w_eff, h: ih }
+    if has_power { right = power_x - gap }
+    let net_x = right - pill_w
+    let net_r = Region { id: 0u32, kind: KIND_NET, x: net_x, y: y, w: pill_w, h: ih }
+    right = net_x - gap
+    let audio_x = right - pill_w
+    let audio_r = Region { id: 0u32, kind: KIND_AUDIO, x: audio_x, y: y, w: pill_w, h: ih }
+    right = audio_x - gap
+    let clock_x = right - clock_w
+    let clock_r = Region { id: 0u32, kind: KIND_CLOCK, x: clock_x, y: y, w: clock_w, h: ih }
+    right = clock_x - gap
+
+    // Left side: running apps island, then pinned apps island.
+    let left_x = pad
+    let left_limit = right - gap
+    let apps: Vec<Region> = Vec.new<Region>()
+    let pins: Vec<Region> = Vec.new<Region>()
+    let apps_island: Option<Rect> = Option.None
+    let pins_island: Option<Rect> = Option.None
+    if apps_n > 0u64 {
+        let island: Rect = Rect { x: left_x, y: y, w: 0, h: ih }
+        for i in 0..apps_n {
+            let x = left_x + inner + (i.to_i32() * btn_w)
+            if x + btn_w > left_limit { break }
+            apps.push(Region { id: i.to_u32(), kind: KIND_APP, x: x, y: y, w: btn_w, h: ih })
+            island.w = (inner * 2) + ((i + 1u64).to_i32() * btn_w)
+        }
+        if island.w > 0 {
+            apps_island = Option.Some(island)
+            left_x = left_x + island.w + gap
+        } else {
+            left_x = left_x
+        }
+    }
+    if pins_n > 0u64 {
+        let island: Rect = Rect { x: left_x, y: y, w: 0, h: ih }
+        for i in 0..pins_n {
+            let x = left_x + inner + (i.to_i32() * btn_w)
+            if x + btn_w > left_limit { break }
+            pins.push(Region { id: i.to_u32(), kind: KIND_PIN, x: x, y: y, w: btn_w, h: ih })
+            island.w = (inner * 2) + ((i + 1u64).to_i32() * btn_w)
+        }
+        if island.w > 0 {
+            pins_island = Option.Some(island)
+        }
+    }
+    BarLayout {
+        bar_w: bar_w, bar_h: bar_h, dpi: dpi,
+        apps_island: apps_island, pins_island: pins_island,
+        apps: apps, pins: pins,
+        clock: clock_r, audio: audio_r, net: net_r, power: power_r, has_power: has_power
+    }
+}

@@ -1,0 +1,145 @@
+/// Locale-aware text for the clock and the system pills. Pure.
+namespace smooth_next
+
+pub const LOCALE_EN: u8 = 0u8
+pub const LOCALE_ZH: u8 = 1u8
+pub const LOCALE_PL: u8 = 2u8
+
+/// Map a locale tag such as "zh-CN", "pl_PL" or "en-US" to a UI locale.
+pub fn locale_from_tag(tag: str) -> u8 {
+    let t = lower_ascii_tag(tag)
+    if t.starts_with("zh") { return LOCALE_ZH }
+    if t.starts_with("pl") { return LOCALE_PL }
+    LOCALE_EN
+}
+
+priv fn lower_ascii_tag(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 { out.push_byte((c + 32u32).to_u8()) } else {
+            if c < 128u32 { out.push_byte(c.to_u8()) } else { out.push_byte(63u8) }
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+priv fn two(n: u32) -> str {
+    let s = ""
+    let v = n % 100u32
+    let digits = "0123456789"
+    let tens = v / 10u32
+    let ones = v % 10u32
+    s.push(digits[tens.to_u64()..tens.to_u64() + 1u64].clone())
+    s.push(digits[ones.to_u64()..ones.to_u64() + 1u64].clone())
+    s
+}
+
+/// "14:05" from hour and minute.
+pub fn clock_hm(hour: u32, minute: u32) -> str {
+    let out = two(hour)
+    out.push(":")
+    out.push(two(minute))
+    out
+}
+
+priv fn weekday_label(locale: u8, wd: u32) -> str {
+    let d = wd % 7u32
+    if locale == LOCALE_ZH {
+        let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        return names[d.to_u64()].clone()
+    }
+    if locale == LOCALE_PL {
+        let names = ["niedz", "pon", "wt", "śr", "czw", "pt", "sob"]
+        return names[d.to_u64()].clone()
+    }
+    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    names[d.to_u64()].clone()
+}
+
+priv fn month_label(locale: u8, month: u32) -> str {
+    let m = if month < 1u32 { 1u32 } else { if month > 12u32 { 12u32 } else { month } }
+    if locale == LOCALE_EN {
+        let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return names[(m - 1u32).to_u64()].clone()
+    }
+    if locale == LOCALE_PL {
+        let names = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"]
+        return names[(m - 1u32).to_u64()].clone()
+    }
+    let s = std.text.show(m)
+    s.push("月")
+    s
+}
+
+/// Date line: "Mon 25 Dec" (EN), "12月25日 周一" (ZH), "pon 25 gru" (PL).
+pub fn date_label(locale: u8, year: u32, month: u32, day: u32, weekday_sun0: u32) -> str {
+    let _ = year
+    if locale == LOCALE_ZH {
+        let s = month_label(locale, month)
+        s.push(std.text.show(day))
+        s.push("日 ")
+        s.push(weekday_label(locale, weekday_sun0))
+        return s
+    }
+    let s = weekday_label(locale, weekday_sun0)
+    s.push(" ")
+    s.push(std.text.show(day))
+    s.push(" ")
+    s.push(month_label(locale, month))
+    s
+}
+
+/// Volume pill text.
+pub fn volume_label(percent: i32, muted: bool) -> str {
+    if muted || percent <= 0 { return "Muted" }
+    let s = std.text.show(percent)
+    s.push("%")
+    s
+}
+
+/// Network pill text.
+pub fn network_label(online: bool) -> str {
+    if online { "Online" } else { "Offline" }
+}
+
+/// Battery pill text; empty when the machine has no battery (a desktop).
+pub fn battery_label(percent: i32, mode: u8) -> str {
+    if mode == 0u8 || percent < 0 { return "AC" }
+    let s = std.text.show(percent)
+    s.push("%")
+    if mode == 2u8 { s.push("+") }
+    s
+}
+
+/// The first printable character of a title, for an icon-less app button.
+pub fn initial(title: str) -> str {
+    for c in title.chars() {
+        if c > 32u32 {
+            let s = ""
+            push_char(mut s, c)
+            return s
+        }
+    }
+    "?"
+}
+
+priv fn push_char(mut out: str, cp: u32) {
+    let b = std.bytes.Bytes.new()
+    if cp < 0x80u32 {
+        b.push_byte(cp.to_u8())
+    } else {
+        if cp < 0x800u32 {
+            b.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        } else {
+            if cp < 0x10000u32 {
+                b.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+            } else {
+                b.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+                b.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+            }
+            b.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        }
+        b.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+    out.push(std.text.from_utf8(std.bytes.Bytes.into_vec(move b)) ?? "")
+}

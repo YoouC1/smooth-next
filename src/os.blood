@@ -16,9 +16,18 @@ pub service WindowOs {
     fn quit_running() -> bool;
     /// Create the bar window and run the message loop until it closes.
     fn run_bar(trial: bool) -> u8;
+    /// Wait for a shell process, then restore the taskbar if no newer copy is running.
+    fn run_guard(pid: u32) -> u8;
+    /// Try to become the one running copy.
+    fn acquire_single() -> bool;
+    /// Signal an already-running copy to show itself.
+    fn signal_running() -> bool;
+    fn current_pid() -> u32;
+    /// Start this executable as `--guard <pid>`, detached.
+    fn launch_guard(pid: u32) -> bool;
 }
 
-/// DirectComposition / Direct2D device lifetime (Milestone 2).
+/// DirectComposition / Direct2D device lifetime.
 pub service CompositorOs {
     fn start() -> bool;
     fn stop();
@@ -43,16 +52,17 @@ pub fn restore_taskbar() -> bool needs { smooth_next.TaskbarOs } {
 }
 
 /// Start the shell. In trial mode the taskbar is never touched.
-/// Outside trial mode the taskbar is hidden only after the bar exists, and it is
-/// shown again before this returns, so a normal exit never leaves it hidden.
+/// Outside trial mode a record is written before hiding and the guard is launched;
+/// the taskbar is shown again before this returns, so a normal exit never leaves it hidden.
 pub fn start_shell(trial: bool) -> u8 needs { smooth_next.TaskbarOs, smooth_next.WindowOs, smooth_next.CompositorOs } {
     if !trial {
         // A copy that ended badly may have left the taskbar hidden.
         let _ = TaskbarOs.show()
     }
-    let composed = CompositorOs.start()
-    if !trial && composed {
+    let _composed = CompositorOs.start()
+    if !trial {
         let _ = TaskbarOs.hide()
+        let _ = WindowOs.launch_guard(WindowOs.current_pid())
     }
     let code = WindowOs.run_bar(trial)
     if !trial {
@@ -60,4 +70,14 @@ pub fn start_shell(trial: bool) -> u8 needs { smooth_next.TaskbarOs, smooth_next
     }
     CompositorOs.stop()
     code
+}
+
+/// One running shell per user: a second launch signals the first and exits.
+pub fn run_shell(trial: bool) -> u8 needs { smooth_next.TaskbarOs, smooth_next.WindowOs, smooth_next.CompositorOs } {
+    if !WindowOs.acquire_single() {
+        let _ = WindowOs.signal_running()
+        0u8
+    } else {
+        start_shell(trial)
+    }
 }

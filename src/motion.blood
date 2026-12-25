@@ -1,0 +1,257 @@
+/// Closed-form, interruptible spring motion. Pure: no OS calls, so every curve is tested.
+/// Ported from the reference shell's motion token set.
+namespace smooth_next
+
+@derive(Copy, Show)
+pub struct Spring {
+    pub omega: f32,
+    pub zeta: f32
+}
+
+/// A mass-1 spring's period (Windows' inverse angular frequency).
+pub fn Spring.period_ms(s: Spring) -> f32 {
+    1000.0f32 / s.omega
+}
+
+/// Position and velocity `t` seconds after leaving `x0` at `v0` toward `target`.
+pub fn Spring.sample(s: Spring, x0: f32, v0: f32, target: f32, t: f32) -> (f32, f32) {
+    if t <= 0.0f32 { return (x0, v0) }
+    let w = s.omega
+    let z = s.zeta
+    let d = x0 - target
+    if (z - 1.0f32).abs() < 1.0e-3f32 {
+        let c = v0 + w * d
+        let e = (-w * t).exp()
+        let x = target + (d + c * t) * e
+        let v = (c - w * (d + c * t)) * e
+        return (x, v)
+    }
+    if z < 1.0f32 {
+        let wd = w * (1.0f32 - z * z).sqrt()
+        let e = (-z * w * t).exp()
+        let b = (v0 + z * w * d) / wd
+        let cs = wd * t
+        let sn = cs.sin()
+        let co = cs.cos()
+        let x = e * (d * co + b * sn)
+        let v = -z * w * x + e * wd * (b * co - d * sn)
+        return (target + x, v)
+    }
+    let q = w * (z * z - 1.0f32).sqrt()
+    let r1 = -z * w + q
+    let r2 = -z * w - q
+    let c2 = (v0 - r1 * d) / (r2 - r1)
+    let c1 = d - c2
+    let e1 = (r1 * t).exp()
+    let e2 = (r2 * t).exp()
+    (target + c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
+}
+
+/// Seconds until the spring is within `eps` of its target (used with an absolute tolerance).
+pub fn Spring.settle_secs(s: Spring, eps: f32) -> f32 {
+    let decay = if s.zeta <= 1.0f32 { s.zeta * s.omega } else { s.omega * (s.zeta - (s.zeta * s.zeta - 1.0f32).sqrt()) }
+    if decay <= 0.0f32 { return 0.0f32 }
+    let e = if eps < 1.0e-6f32 { 1.0e-6f32 } else { eps }
+    -e.ln() / decay
+}
+
+/// How far an underdamped spring first swings past its target, as a fraction of the travel.
+priv fn Spring.overshoot(s: Spring) -> f32 {
+    if s.zeta >= 1.0f32 { return 0.0f32 }
+    (-s.zeta * 3.14159265f32 / (1.0f32 - s.zeta * s.zeta).sqrt()).exp()
+}
+
+@derive(Copy, Show)
+pub struct Animated {
+    pub spring: Spring,
+    pub from: f32,
+    pub velocity: f32,
+    pub target: f32,
+    pub start_ns: u64,
+    pub instant: bool
+}
+
+pub fn Animated.new(value: f32) -> Animated {
+    Animated { spring: Spring { omega: 15.0f32, zeta: 1.0f32 }, from: value, velocity: 0.0f32, target: value, start_ns: 0u64, instant: true }
+}
+
+/// Position and velocity at a time in nanoseconds from the same clock.
+pub fn Animated.at(a: Animated, now_ns: u64) -> (f32, f32) {
+    if a.instant { return (a.target, 0.0f32) }
+    if now_ns <= a.start_ns { return (a.from, a.velocity) }
+    let t = (now_ns - a.start_ns).to_f32() / 1000000000.0f32
+    if t > a.spring.settle_secs(0.0005f32) { return (a.target, 0.0f32) }
+    a.spring.sample(a.from, a.velocity, a.target, t)
+}
+
+pub fn Animated.value(a: Animated, now_ns: u64) -> f32 {
+    a.at(now_ns).0
+}
+
+pub fn Animated.settled(a: Animated, now_ns: u64) -> bool {
+    if a.instant || now_ns <= a.start_ns { return true }
+    let t = (now_ns - a.start_ns).to_f32() / 1000000000.0f32
+    t > a.spring.settle_secs(0.0005f32)
+}
+
+/// Head for `target` from the exact position and velocity on screen, so an
+/// interrupted animation never jumps. With no spring, jumps straight there.
+pub fn Animated.go(mut a: Animated, now_ns: u64, target: f32, spring: Option<Spring>) -> Animated {
+    let s = match spring {
+        .Some(v) => v,
+        .None => {
+            a.from = target
+            a.target = target
+            a.velocity = 0.0f32
+            a.instant = true
+            a.start_ns = now_ns
+            return a
+        }
+    }
+    let pv = a.at(now_ns)
+    let x = pv.0
+    let v = pv.1
+    let rest = (x - target).abs() < 1.0e-4f32 && v.abs() < 1.0e-3f32
+    Animated { spring: s, from: x, velocity: v, target: target, start_ns: now_ns, instant: rest }
+}
+
+pub fn Animated.set(mut a: Animated, value: f32) -> Animated {
+    a.from = value
+    a.target = value
+    a.velocity = 0.0f32
+    a.instant = true
+    a
+}
+
+/// Every duration and spring in the shell comes from these named tokens.
+@derive(Copy, Eq, Show)
+pub enum Style { Springy, Calm }
+
+@derive(Copy, Eq, Show)
+pub enum Speed { Relaxed, Normal, Snappy }
+
+@derive(Copy, Show)
+pub struct Motion {
+    pub style: Style = Style.Springy,
+    pub speed: Speed = Speed.Normal,
+    /// Windows' "Animation effects" is off: everything arrives at once.
+    pub reduced: bool = false
+}
+
+pub fn Motion.new() -> Motion {
+    Motion { style: Style.Springy, speed: Speed.Normal, reduced: false }
+}
+
+priv fn Motion.k(m: Motion) -> f32 {
+    match m.speed {
+        .Relaxed => 0.72f32,
+        .Normal => 1.0f32,
+        .Snappy => 1.4f32
+    }
+}
+
+priv fn Motion.spring(m: Motion, omega: f32, zeta: f32) -> Option<Spring> {
+    if m.reduced { return Option.None }
+    let z = match m.style { .Calm => 1.0f32, .Springy => zeta }
+    Option.Some(Spring { omega: omega * m.k(), zeta: z })
+}
+
+/// Panels and islands opening.
+pub fn Motion.panel(m: Motion) -> Option<Spring> { m.spring(15.0f32, 0.78f32) }
+/// Shrinking back never overshoots.
+pub fn Motion.retreat(m: Motion) -> Option<Spring> { m.spring(19.0f32, 1.0f32) }
+/// Hover rings, selections, dragged items finding their place.
+pub fn Motion.follow(m: Motion) -> Option<Spring> { m.spring(22.0f32, 0.82f32) }
+/// Hover and press feedback drawn by the app itself (fast and calm).
+pub fn Motion.feedback(m: Motion) -> Option<Spring> { m.spring(32.0f32, 1.0f32) }
+/// A small pop (a pill appearing, a click confirmation).
+pub fn Motion.bounce(m: Motion) -> Option<Spring> { m.spring(25.0f32, 0.42f32) }
+/// Content fading in and out, in milliseconds.
+priv fn Motion.content_ms(m: Motion, base_ms: f32) -> f32 {
+    if m.reduced { 0.0f32 } else { base_ms / m.k() }
+}
+/// Coming over the edge: `near` is 1 at the pointer and 0 far from it.
+priv fn Motion.emerge(m: Motion, near: f32) -> Option<Spring> {
+    let n = near.clamp(0.0f32, 1.0f32)
+    m.spring(23.0f32 + 4.0f32 * n, 0.78f32 - 0.24f32 * n)
+}
+pub fn Motion.sink(m: Motion) -> Option<Spring> { m.spring(24.0f32, 1.0f32) }
+
+test "spring reaches its target and overshoots by the formula" {
+    let s = Spring { omega: 15.0f32, zeta: 0.7f32 }
+    let peak = 0.0f32
+    for i in 0..2000u64 {
+        let x = s.sample(0.0f32, 0.0f32, 1.0f32, i.to_f32() / 1000.0f32).0
+        if x > peak { peak = x } else { peak = peak }
+    }
+    assert (peak - 1.0f32 - s.overshoot()).abs() < 1.0e-3f32
+    assert (s.sample(0.0f32, 0.0f32, 1.0f32, 3.0f32).0 - 1.0f32).abs() < 1.0e-4f32
+}
+
+test "spring velocity is the derivative of position" {
+    for z in [0.5f32, 0.8f32, 1.0f32, 1.6f32] {
+        let s = Spring { omega: 12.0f32, zeta: z }
+        let h = 1.0e-3f32
+        for t in [0.05f32, 0.2f32, 0.5f32] {
+            let p1 = s.sample(3.0f32, -4.0f32, 8.0f32, t + h).0
+            let p0 = s.sample(3.0f32, -4.0f32, 8.0f32, t - h).0
+            let d = (p1 - p0) / (2.0f32 * h)
+            let v = s.sample(3.0f32, -4.0f32, 8.0f32, t).1
+            assert (d - v).abs() < 0.05f32
+        }
+    }
+}
+
+test "interrupting a spring never jumps" {
+    let t0 = 1000000000u64
+    let a = Animated.new(0.0f32)
+    a = Animated.go(mut a, t0, 100.0f32, Option.Some(Spring { omega: 15.0f32, zeta: 0.75f32 }))
+    let mid = t0 + 90000000u64
+    let pv1 = a.at(mid)
+    a = Animated.go(mut a, mid, 20.0f32, Option.Some(Spring { omega: 19.0f32, zeta: 1.0f32 }))
+    let pv2 = a.at(mid)
+    assert (pv1.0 - pv2.0).abs() < 1.0e-3f32
+    assert (pv1.1 - pv2.1).abs() < 1.0e-2f32
+    assert pv1.1 > 0.0f32
+}
+
+test "reduced motion snaps instantly" {
+    let m = Motion { style: Style.Springy, speed: Speed.Normal, reduced: true }
+    assert m.panel().is_none()
+    assert m.content_ms(150.0f32) == 0.0f32
+    let a = Animated.new(0.0f32)
+    a = Animated.go(mut a, 1000u64, 5.0f32, m.panel())
+    assert a.value(1000u64) == 5.0f32
+    assert a.settled(1000u64)
+}
+
+test "calm style never overshoots and snappy is faster" {
+    let calm = Motion { style: Style.Calm, speed: Speed.Normal, reduced: false }
+    if calm.panel() is .Some(sp) { assert sp.overshoot() == 0.0f32 } else { assert false }
+    if calm.emerge(1.0f32) is .Some(e1) { assert e1.overshoot() == 0.0f32 } else { assert false }
+    let snappy = Motion { style: Style.Springy, speed: Speed.Snappy, reduced: false }
+    let normal = Motion.new()
+    assert snappy.content_ms(100.0f32) < normal.content_ms(100.0f32)
+    if snappy.panel() is .Some(s1) {
+        if normal.panel() is .Some(s0) { assert s1.omega > s0.omega } else { assert false }
+    } else { assert false }
+}
+
+test "emerge is springier near the pointer" {
+    let m = Motion.new()
+    match (m.emerge(1.0f32), m.emerge(0.0f32)) {
+        (.Some(a), .Some(b)) => {
+            assert a.overshoot() > b.overshoot()
+            assert a.omega > b.omega
+        },
+        _ => assert false
+    }
+}
+
+test "feedback spring is critically damped and quick" {
+    let m = Motion.new()
+    if m.feedback() is .Some(s) {
+        assert s.zeta == 1.0f32 && s.omega == 32.0f32
+        assert s.settle_secs(0.005f32) < 0.3f32
+    } else { assert false }
+}

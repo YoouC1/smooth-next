@@ -1,0 +1,175 @@
+/// Builds the display list for one frame of the bar. Pure: takes a Snapshot, emits commands.
+namespace smooth_next
+
+pub struct AppItem {
+    pub hwnd: u64,
+    pub icon: u64,
+    pub minimized: bool,
+    pub title: str,
+    pub initial: str
+}
+
+/// Everything the bar needs to draw one frame.
+pub struct Snapshot {
+    pub dpi: u32,
+    pub trial: bool,
+    pub time: str,
+    pub date: str,
+    pub volume: i32,
+    pub muted: bool,
+    pub online: bool,
+    pub power_pct: i32,
+    pub power_battery: bool,
+    pub power_charging: bool,
+    pub apps: Vec<AppItem>,
+    /// Region key under the pointer, or 0.
+    pub hover_key: u32,
+    /// 0..1 hover spring value.
+    pub hover_t: f32,
+    /// 0..1 press value.
+    pub press_t: f32,
+    /// 0..1 show spring value.
+    pub appear: f32,
+    pub accent: Option<Color>,
+    pub light: bool
+}
+
+priv fn sd(v: i32, dpi: u32) -> f32 { scale_dpi(v, dpi).to_f32() }
+
+pub fn region_key(r: Region) -> u32 {
+    (r.kind * 1000u32) + r.id + 1u32
+}
+
+pub fn pinned_apps() -> Vec<(str, str)> {
+    let v = Vec.new<(str, str)>()
+    v.push(("Explorer", "explorer.exe"))
+    v.push(("Notepad", "notepad.exe"))
+    v.push(("Terminal", "wt.exe"))
+    v
+}
+
+pub fn bar_palette(s: Snapshot) -> Palette {
+    let accent = match s.accent {
+        .Some(c) => c,
+        .None => rgb(0x3B82F6u32)
+    }
+    palette(!s.light, accent, 0.62f32)
+}
+
+/// The layout for this snapshot.
+pub fn snapshot_layout(s: Snapshot, w: i32, h: i32) -> BarLayout {
+    let pins = pinned_apps().len()
+    bar_layout(w, h, s.dpi, s.apps.len(), pins, true)
+}
+
+pub fn render_frame(w: i32, h: i32, s: Snapshot) -> DisplayList {
+    let d = DisplayList.new()
+    if w <= 0 || h <= 0 { return d }
+    let p = bar_palette(s)
+    let dpi = s.dpi
+    let appear = s.appear.clamp(0.0f32, 1.0f32)
+    let radius = sd(18, dpi)
+    let lift = (1.0f32 - appear) * sd(10, dpi)
+    // The glass slab: the whole bar window.
+    d.fill(0.0f32, 0.0f32 + lift, w.to_f32(), h.to_f32(), radius, p.tint_bottom)
+    d.stroke(0.5f32, 0.5f32 + lift, w.to_f32() - 1.0f32, h.to_f32() - 1.0f32, radius, 1.0f32, p.rim)
+
+    let l = snapshot_layout(s, w, h)
+
+    // Islands: running apps, then pinned apps.
+    if l.apps_island is .Some(r) {
+        draw_island(mut d, r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, true, s.hover_t)
+    }
+    if l.pins_island is .Some(r) {
+        draw_island(mut d, r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, false, s.hover_t)
+    }
+
+    // App buttons (icons, or an initial when the window has no icon).
+    for i in 0..l.apps.len() {
+        let r = l.apps[i]
+        let app = s.apps[i]
+        let key = region_key(r)
+        let hovered = key == s.hover_key
+        let hov = if hovered { s.hover_t } else { 0.0f32 }
+        if hov > 0.01f32 {
+            d.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), sd(11, dpi), p.raised.alpha(0.55f32 * hov))
+        }
+        let box = sd(22, dpi)
+        if app.icon != 0u64 {
+            let bx = r.x.to_f32() + (r.w.to_f32() - box) / 2.0f32
+            let by = r.y.to_f32() + (r.h.to_f32() - box) / 2.0f32
+            d.icon(bx, by, box, app.icon)
+        } else {
+            d.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), sd(13, dpi), WEIGHT_SEMIBOLD, ALIGN_CENTER, p.text, app.initial)
+        }
+        if app.minimized {
+            let dot = sd(4, dpi)
+            d.fill(r.x.to_f32() + (r.w.to_f32() - dot) / 2.0f32, r.y.to_f32() + r.h.to_f32() - dot - sd(5, dpi), dot, dot, dot / 2.0f32, p.dim)
+        }
+    }
+
+    // Pinned apps: an initial medallion each.
+    let pins = pinned_apps()
+    for i in 0..l.pins.len() {
+        let r = l.pins[i]
+        let pin = pins[i]
+        let key = region_key(r)
+        let hov = if key == s.hover_key { s.hover_t } else { 0.0f32 }
+        let med = sd(14, dpi)
+        d.fill(r.x.to_f32() + 2.0f32, r.y.to_f32() + 2.0f32, r.w.to_f32() - 4.0f32, r.h.to_f32() - 4.0f32, sd(9, dpi), p.card.alpha(0.30f32 + 0.35f32 * hov))
+        d.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), sd(13, dpi), WEIGHT_SEMIBOLD, ALIGN_CENTER, if hov > 0.5f32 { p.text } else { p.dim }, initial(pin.0))
+        let _ = med
+    }
+
+    // Clock pill: time on top, date below.
+    draw_island(mut d, l.clock.x.to_f32(), l.clock.y.to_f32(), l.clock.w.to_f32(), l.clock.h.to_f32(), p, false, if region_key(l.clock) == s.hover_key { s.hover_t } else { 0.0f32 })
+    let c = l.clock
+    let half = c.h.to_f32() / 2.0f32
+    d.text(c.x.to_f32(), c.y.to_f32() + sd(2, dpi), c.w.to_f32(), half, sd(14, dpi), WEIGHT_SEMIBOLD, ALIGN_CENTER, p.text, s.time)
+    d.text(c.x.to_f32(), c.y.to_f32() + half - sd(2, dpi), c.w.to_f32(), half, sd(10, dpi), WEIGHT_NORMAL, ALIGN_CENTER, p.dim, s.date)
+
+    // Audio pill.
+    let a = l.audio
+    draw_island(mut d, a.x.to_f32(), a.y.to_f32(), a.w.to_f32(), a.h.to_f32(), p, false, if region_key(a) == s.hover_key { s.hover_t } else { 0.0f32 })
+    let vol_col = if s.muted { p.bad } else { p.text }
+    d.text(a.x.to_f32(), a.y.to_f32(), a.w.to_f32(), a.h.to_f32(), sd(11, dpi), WEIGHT_SEMIBOLD, ALIGN_CENTER, vol_col, volume_label(s.volume, s.muted))
+    if !s.muted && s.volume > 0 {
+        let bar_w = sd(8, dpi)
+        let fill_w = ((a.w.to_f32() - sd(16, dpi)) * (s.volume.to_f32() / 100.0f32)).clamp(1.0f32, a.w.to_f32() - sd(16, dpi))
+        d.fill(a.x.to_f32() + sd(8, dpi), a.y.to_f32() + a.h.to_f32() - sd(6, dpi), a.w.to_f32() - sd(16, dpi), sd(2, dpi), sd(1, dpi), p.track)
+        d.fill(a.x.to_f32() + sd(8, dpi), a.y.to_f32() + a.h.to_f32() - sd(6, dpi), fill_w, sd(2, dpi), sd(1, dpi), p.accent)
+        let _ = bar_w
+    }
+
+    // Network pill.
+    let n = l.net
+    draw_island(mut d, n.x.to_f32(), n.y.to_f32(), n.w.to_f32(), n.h.to_f32(), p, false, if region_key(n) == s.hover_key { s.hover_t } else { 0.0f32 })
+    d.fill(n.x.to_f32() + sd(9, dpi), n.y.to_f32() + sd(11, dpi), sd(6, dpi), sd(6, dpi), sd(3, dpi), if s.online { p.good } else { p.faint })
+    d.text(n.x.to_f32(), n.y.to_f32(), n.w.to_f32(), n.h.to_f32(), sd(11, dpi), WEIGHT_NORMAL, ALIGN_CENTER, if s.online { p.text } else { p.dim }, network_label(s.online))
+
+    // Power pill.
+    if l.has_power {
+        let pw = l.power
+        draw_island(mut d, pw.x.to_f32(), pw.y.to_f32(), pw.w.to_f32(), pw.h.to_f32(), p, false, if region_key(pw) == s.hover_key { s.hover_t } else { 0.0f32 })
+        let col = if s.power_battery && s.power_pct >= 0 && s.power_pct <= 20 && !s.power_charging { p.warn } else { p.text }
+        d.text(pw.x.to_f32(), pw.y.to_f32(), pw.w.to_f32(), pw.h.to_f32(), sd(11, dpi), WEIGHT_NORMAL, ALIGN_CENTER, col, battery_label(s.power_pct, if !s.power_battery { 0u8 } else { if s.power_charging { 2u8 } else { 1u8 } }))
+    }
+
+    // Trial mode badge: a small accent dot on the left so it is visible that the taskbar is untouched.
+    if s.trial {
+        let dot = sd(5, dpi)
+        d.fill(sd(6, dpi), (h.to_f32() - dot) / 2.0f32, dot, dot, dot / 2.0f32, p.accent)
+    }
+    let _ = d.size()
+    d
+}
+
+priv fn draw_island(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, p: Palette, strong: bool, hover: f32) {
+    let col = if strong { p.card } else { p.card.alpha(0.78f32) }
+    d.fill(x, y, w, h, h / 2.0f32, col)
+    d.stroke(x + 0.5f32, y + 0.5f32, w - 1.0f32, h - 1.0f32, h / 2.0f32, 1.0f32, p.line)
+    let hv = hover.clamp(0.0f32, 1.0f32)
+    if hv > 0.01f32 {
+        d.fill(x, y, w, h, h / 2.0f32, p.raised.alpha(0.35f32 * hv))
+    }
+}

@@ -1,10 +1,18 @@
-/// Per-user installation. Everything is written under the current user and can be undone.
-/// Milestone 1: copy to %LOCALAPPDATA%\Programs\Smooth Next\smooth.exe, Start menu shortcut
-/// and the Installed apps entry follow in Milestone 2.
+/// Per-user installation. Everything is written under the current user and can be undone:
+/// copy to %LOCALAPPDATA%\Programs\Smooth Next\smooth.exe, a Start menu shortcut,
+/// an Installed apps entry (HKCU\Software\...\Uninstall\SmoothNext) and Run-key autostart.
 namespace smooth_next
 
 pub const INSTALL_DIR: str = "Programs\\Smooth Next"
 pub const INSTALL_EXE: str = "smooth.exe"
+pub const SHORTCUT_REL: str = "Microsoft\\Windows\\Start Menu\\Programs\\Smooth Next.lnk"
+pub const STARTUP_REL: str = "Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+pub const UNINSTALL_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SmoothNext"
+pub const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+pub const RUN_VALUE: str = "SmoothNext"
+pub const APP_DISPLAY_NAME: str = "Smooth Next"
+pub const APP_PUBLISHER: str = "Smooth Next"
+pub const APP_DESCRIPTION: str = "A glass taskbar shell for Windows 11"
 
 /// Join Windows path parts with backslashes.
 pub fn win_join(a: str, b: str) -> str {
@@ -25,6 +33,37 @@ pub fn install_dir(local_app_data: str) -> str {
 
 pub fn install_exe(local_app_data: str) -> str {
     win_join(install_dir(local_app_data), INSTALL_EXE)
+}
+
+/// %APPDATA%\Microsoft\Windows\Start Menu\Programs\Smooth Next.lnk
+pub fn shortcut_path(app_data: str) -> str {
+    win_join(app_data, SHORTCUT_REL)
+}
+
+/// Arguments for the Installed apps Uninstall button.
+pub fn uninstall_string(exe: str) -> str {
+    let s = "\""
+    s.push(exe)
+    s.push("\" --uninstall")
+    s
+}
+
+/// Command line stored under the Run key for autostart.
+pub fn autostart_value(exe: str) -> str {
+    let s = "\""
+    s.push(exe)
+    s.push("\"")
+    s
+}
+
+/// The delayed self-delete command used when the installed copy uninstalls itself.
+pub fn self_delete_command(exe: str, dir: str) -> str {
+    let s = "cmd.exe /C ping -n 2 127.0.0.1 >nul & del /f /q \""
+    s.push(exe)
+    s.push("\" & rmdir \"")
+    s.push(dir)
+    s.push("\"")
+    s
 }
 
 /// Case-insensitive path comparison, as Windows compares paths.
@@ -57,39 +96,127 @@ priv fn push_utf8_raw(mut out: std.bytes.Bytes, cp: u32) {
     out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
 }
 
-pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next.Kernel32, smooth_next.WindowOs, smooth_next.TaskbarOs } {
+pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next.Kernel32, smooth_next.SmoothC, smooth_next.WindowOs, smooth_next.TaskbarOs } {
     fn install() -> bool {
-            let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
-            if local == "" { return false }
-            let from = exe_path()
-            if from == "" { return false }
-            let dir = install_dir(local)
-            let to = install_exe(local)
-            if same_path(from, to) { return true }
+        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        let roaming = std.sys.Env.var("APPDATA") ?? ""
+        if local == "" || roaming == "" { return false }
+        let from = exe_path()
+        if from == "" { return false }
+        let dir = install_dir(local)
+        let to = install_exe(local)
+        if !same_path(from, to) {
             // Replace a running installed copy.
             let _ = WindowOs.quit_running()
-            try {
+            SmoothC.sleep(300u32)
+            let ok = try {
                 std.sys.Fs.make_dir_all(dir)?
                 let _ = std.sys.Fs.copy_file(from, to)?
                 true
             } catch {
                 std.sys.IoError { .. } => false,
             }
+            if !ok { return false }
+        }
+        let exe_w = wide(to)
+        let lnk_w = wide(shortcut_path(roaming))
+        let desc_w = wide(APP_DESCRIPTION)
+        let empty_w = wide("")
+        defer keep(exe_w)
+        defer keep(lnk_w)
+        defer keep(desc_w)
+        defer keep(empty_w)
+        let _ = SmoothC.make_shortcut(lnk_w.view_of(), exe_w.view_of(), desc_w.view_of(), empty_w.view_of())
+        // Installed apps entry.
+        let key = wide(UNINSTALL_KEY)
+        defer keep(key)
+        let _ = reg_str(key.view_of(), "DisplayName", APP_DISPLAY_NAME)
+        let _ = reg_str(key.view_of(), "DisplayVersion", version_only())
+        let _ = reg_str(key.view_of(), "Publisher", APP_PUBLISHER)
+        let _ = reg_str(key.view_of(), "DisplayIcon", to)
+        let _ = reg_str(key.view_of(), "InstallLocation", dir)
+        let _ = reg_str(key.view_of(), "UninstallString", uninstall_string(to))
+        let _ = reg_u32(key.view_of(), "EstimatedSize", 400u32)
+        let _ = reg_u32(key.view_of(), "NoModify", 1u32)
+        let _ = reg_u32(key.view_of(), "NoRepair", 1u32)
+        // Autostart with the installed path.
+        let run = wide(RUN_KEY)
+        let run_val = wide(RUN_VALUE)
+        let auto = wide(autostart_value(to))
+        defer keep(run)
+        defer keep(run_val)
+        defer keep(auto)
+        let _ = SmoothC.reg_set(run.view_of(), run_val.view_of(), auto.view_of())
+        // Launch the installed copy when we were started from somewhere else.
+        if !same_path(from, to) {
+            let args = wide("")
+            defer keep(args)
+            let _ = SmoothC.spawn(exe_w.view_of(), args.view_of(), 0i32)
+        }
+        true
     }
 
     fn uninstall() -> bool {
-            let _ = WindowOs.quit_running()
-            let _ = TaskbarOs.show()
-            let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
-            if local == "" { return false }
-            let to = install_exe(local)
-            try {
-                if std.sys.Fs.exists(to)? && !same_path(exe_path(), to) {
-                    std.sys.Fs.remove(to)?
+        let _ = WindowOs.quit_running()
+        SmoothC.sleep(200u32)
+        let _ = TaskbarOs.show()
+        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        let roaming = std.sys.Env.var("APPDATA") ?? ""
+        if local == "" { return false }
+        let dir = install_dir(local)
+        let to = install_exe(local)
+        // Remove shortcut, registry entries and autostart.
+        if roaming != "" {
+            let lnk = shortcut_path(roaming)
+            let _ = try { if std.sys.Fs.exists(lnk)? { std.sys.Fs.remove(lnk)? }; true } catch { std.sys.IoError { .. } => false }
+        }
+        let key = wide(UNINSTALL_KEY)
+        let run = wide(RUN_KEY)
+        let run_val = wide(RUN_VALUE)
+        defer keep(key)
+        defer keep(run)
+        defer keep(run_val)
+        let _ = SmoothC.reg_delete(run.view_of(), run_val.view_of())
+        let _ = SmoothC.reg_delete_tree(key.view_of())
+        let from = exe_path()
+        if same_path(from, to) {
+            // A running program cannot delete itself: let cmd.exe do it a moment later.
+            let cmd = wide(self_delete_command(to, dir))
+            defer keep(cmd)
+            let _ = SmoothC.shell_cmd(cmd.view_of())
+            // The shell command removes the file; the directory is cleaned above.
+            let _ = cmd
+        } else {
+            for _ in 0..20 {
+                let gone = try {
+                    if std.sys.Fs.exists(to)? { std.sys.Fs.remove(to)? }
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false
                 }
-                true
-            } catch {
-                std.sys.IoError { .. } => false,
+                if gone { break }
+                SmoothC.sleep(100u32)
             }
+        }
+        true
     }
+}
+
+/// Version string without the "Smooth Next " prefix.
+pub fn version_only() -> str {
+    "0.2.0"
+}
+
+priv fn reg_str(key: [u16], name: str, value: str) -> bool needs { smooth_next.SmoothC } {
+    let nw = wide(name)
+    let vw = wide(value)
+    defer keep(nw)
+    defer keep(vw)
+    SmoothC.reg_set(key, nw.view_of(), vw.view_of()) != 0
+}
+
+priv fn reg_u32(key: [u16], name: str, value: u32) -> bool needs { smooth_next.SmoothC } {
+    let nw = wide(name)
+    defer keep(nw)
+    SmoothC.reg_set_u32(key, nw.view_of(), value) != 0
 }

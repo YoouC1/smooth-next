@@ -19,8 +19,8 @@ pub fn main() -> u8 {
                 console_write(msg)
                 2u8
             },
-            .Run => start_shell(false),
-            .Try => start_shell(true),
+            .Run => run_shell(false),
+            .Try => run_shell(true),
             .Quit => {
                 let _ = WindowOs.quit_running()
                 0u8
@@ -28,9 +28,8 @@ pub fn main() -> u8 {
             .Restore => {
                 if restore_taskbar() { 0u8 } else { 1u8 }
             },
-            .Guard { pid: _ } => {
-                // Milestone 2: wait for the shell process, then restore. For now restore at once.
-                if restore_taskbar() { 0u8 } else { 1u8 }
+            .Guard { pid: pid } => {
+                WindowOs.run_guard(pid)
             },
             .Install => {
                 if InstallOs.install() { 0u8 } else { 1u8 }

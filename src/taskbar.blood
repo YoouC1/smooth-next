@@ -1,0 +1,129 @@
+/// Taskbar restore policy, restore records and the guard's decisions. Pure: the live
+/// layer (win32.blood) only performs the effects.
+namespace smooth_next
+
+pub const ABS_AUTOHIDE: u32 = 1u32
+pub const ABS_ALWAYSONTOP: u32 = 2u32
+
+pub const ABM_GETSTATE: u32 = 4u32
+pub const ABM_SETSTATE: u32 = 5u32
+
+/// Saved auto-hide state of Explorer's taskbar before Smooth Next hid it.
+@derive(Copy, Show)
+pub struct RestoreRecord {
+    pub state: u32
+}
+
+pub fn RestoreRecord.new(state: u32) -> RestoreRecord {
+    RestoreRecord { state: state }
+}
+
+/// Format the record written before hiding: "smooth-next-taskbar 1\nstate=2\n".
+pub fn record_encode(state: u32) -> str {
+    let s = "smooth-next-taskbar 1\nstate="
+    s.push(std.text.show(state))
+    s.push("\n")
+    s
+}
+
+/// Parse a restore record. Rejects corrupt or foreign files.
+pub fn record_decode(text: str) -> Option<RestoreRecord> {
+    let lines = text.lines()
+    if lines.len() < 2u64 { return Option.None }
+    if lines[0].trim() != "smooth-next-taskbar 1" { return Option.None }
+    let second = lines[1].trim()
+    if !second.starts_with("state=") { return Option.None }
+    let digits = second[6u64..second.len()].trim()
+    let n = std.num.parse_u64(digits) ?? 999u64
+    if n > 15u64 { return Option.None }
+    Option.Some(RestoreRecord { state: n.to_u32() })
+}
+
+/// The work-area/taskbar state to restore: the saved one, or always-on-top when unknown.
+pub fn restore_state(record: Option<RestoreRecord>) -> u32 {
+    match record {
+        .Some(r) => r.state,
+        .None => ABS_ALWAYSONTOP
+    }
+}
+
+/// In-memory model of the hide/restore state machine (used by the live layer and tests).
+@derive(Copy, Show)
+pub struct TaskbarModel {
+    pub hidden: bool,
+    /// Saved state; only meaningful while `hidden` is true.
+    pub saved_state: u32
+}
+
+priv fn TaskbarModel.fresh() -> TaskbarModel {
+    TaskbarModel { hidden: false, saved_state: ABS_ALWAYSONTOP }
+}
+
+/// Decide to hide: returns true when a new restore record must be written first.
+priv fn TaskbarModel.hide(mut m: TaskbarModel, current_state: u32) -> bool {
+    if m.hidden { return false }
+    m.hidden = true
+    m.saved_state = current_state
+    true
+}
+
+/// Decide to show: returns the state to restore, or None if nothing was hidden.
+priv fn TaskbarModel.show(mut m: TaskbarModel) -> Option<u32> {
+    if !m.hidden { return Option.None }
+    m.hidden = false
+    let s = m.saved_state
+    m.saved_state = ABS_ALWAYSONTOP
+    Option.Some(s)
+}
+
+/// Whether a guard that saw its shell exit should restore the taskbar.
+/// A newer copy looks after the taskbar itself, so it must not be touched.
+priv fn guard_should_restore(another_shell_running: bool) -> bool {
+    !another_shell_running
+}
+
+/// Whether a shell that ended unexpectedly deserves an automatic restart.
+/// Normal exits (0) and restarts that lived less than a minute are left alone.
+priv fn guard_should_relaunch(exit_code: i32, lived_ms: u64) -> bool {
+    let crash = exit_code == 101 || exit_code < 0
+    crash && lived_ms > 60000u64
+}
+
+/// Taskbar policy for a new shell start: always repair first outside trial mode.
+priv fn should_repair_on_start(trial: bool) -> bool {
+    !trial
+}
+
+test "restore records round-trip and reject garbage" {
+    let t = record_encode(2u32)
+    let r = record_decode(t)
+    if r is .Some(rec) { assert rec.state == 2u32 } else { assert false }
+    assert record_decode("state=2").is_none()
+    assert record_decode("smooth-next-taskbar 1\nstate=99\n").is_none()
+    assert restore_state(r) == 2u32
+    assert restore_state(Option.None) == ABS_ALWAYSONTOP
+}
+
+test "taskbar model hide/show is a clean state machine" {
+    let m = TaskbarModel.fresh()
+    assert !m.hidden
+    assert m.show().is_none()
+    assert m.hide(ABS_AUTOHIDE | ABS_ALWAYSONTOP)
+    assert m.hidden && m.saved_state == 3u32
+    assert !m.hide(ABS_AUTOHIDE)
+    assert m.saved_state == 3u32
+    if m.show() is .Some(s) { assert s == 3u32 } else { assert false }
+    assert !m.hidden
+    assert m.show().is_none()
+}
+
+test "guard policy restores only when no newer copy took over" {
+    assert guard_should_restore(false)
+    assert !guard_should_restore(true)
+    assert guard_should_relaunch(101i32, 120000u64)
+    assert guard_should_relaunch(-1073741819i32, 90000u64)
+    assert !guard_should_relaunch(0i32, 90000u64)
+    assert !guard_should_relaunch(101i32, 5000u64)
+    assert should_repair_on_start(false)
+    assert !should_repair_on_start(true)
+}

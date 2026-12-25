@@ -1,0 +1,275 @@
+/// Colours, the wallpaper accent and the glass palettes built from it. Pure.
+namespace smooth_next
+
+@derive(Copy, Show)
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32
+}
+
+pub fn rgb(hex: u32) -> Color {
+    Color { r: (((hex >> 16u32) & 255u32).to_f32()) / 255.0f32, g: (((hex >> 8u32) & 255u32).to_f32()) / 255.0f32, b: ((hex & 255u32).to_f32()) / 255.0f32, a: 1.0f32 }
+}
+
+pub fn white() -> Color { rgb(0xFFFFFFu32) }
+pub fn black() -> Color { rgb(0x000000u32) }
+
+pub fn Color.alpha(c: Color, a: f32) -> Color {
+    Color { r: c.r, g: c.g, b: c.b, a: a }
+}
+
+pub fn Color.mix(c: Color, o: Color, t: f32) -> Color {
+    Color { r: c.r + (o.r - c.r) * t, g: c.g + (o.g - c.g) * t, b: c.b + (o.b - c.b) * t, a: c.a + (o.a - c.a) * t }
+}
+
+/// Relative brightness (gamma-aware approximation).
+pub fn Color.luminance(c: Color) -> f32 {
+    0.2126f32 * srgb(c.r) + 0.7152f32 * srgb(c.g) + 0.0722f32 * srgb(c.b)
+}
+
+priv fn srgb(v: f32) -> f32 {
+    let x = v.clamp(0.0f32, 1.0f32)
+    if x <= 0.04045f32 { return x / 12.92f32 }
+    let p = ((x + 0.055f32) / 1.055f32)
+    // x^2.4 = (x^2)^1.2 = x^2 * (x^2)^0.2; close enough with two square roots.
+    let s = p.sqrt()
+    p * p * s.sqrt()
+}
+
+pub fn Color.contrast(c: Color, o: Color) -> f32 {
+    let a = c.luminance()
+    let b = o.luminance()
+    (a.max(b) + 0.05f32) / (a.min(b) + 0.05f32)
+}
+
+fn wrap360(h: f32) -> f32 {
+    let v = h - (h / 360.0f32).floor() * 360.0f32
+    if v < 0.0f32 { v + 360.0f32 } else { v }
+}
+
+pub fn Color.hsl(c: Color) -> (f32, f32, f32) {
+    let mx = c.r.max(c.g).max(c.b)
+    let mn = c.r.min(c.g).min(c.b)
+    let l = (mx + mn) / 2.0f32
+    let d = mx - mn
+    if d < 1.0e-5f32 { return (0.0f32, 0.0f32, l) }
+    let denom = (1.0f32 - (2.0f32 * l - 1.0f32).abs()).max(1.0e-5f32)
+    let s = (d / denom).min(1.0f32)
+    let h = if mx == c.r {
+        ((c.g - c.b) / d) * 60.0f32
+    } else {
+        if mx == c.g { ((c.b - c.r) / d + 2.0f32) * 60.0f32 } else { ((c.r - c.g) / d + 4.0f32) * 60.0f32 }
+    }
+    (wrap360(h), s, l)
+}
+
+pub fn from_hsl(h: f32, s: f32, l: f32) -> Color {
+    let hp = wrap360(h) / 60.0f32
+    let cc = (1.0f32 - (2.0f32 * l - 1.0f32).abs()) * s
+    let xx = cc * (1.0f32 - ((hp - (hp / 2.0f32).floor() * 2.0f32) - 1.0f32).abs())
+    let seg = hp.floor().to_u32()
+    let (r, g, b) = match seg {
+        0u32 => (cc, xx, 0.0f32),
+        1u32 => (xx, cc, 0.0f32),
+        2u32 => (0.0f32, cc, xx),
+        3u32 => (0.0f32, xx, cc),
+        4u32 => (xx, 0.0f32, cc),
+        _ => (cc, 0.0f32, xx)
+    }
+    let m = l - cc / 2.0f32
+    Color { r: (r + m).clamp(0.0f32, 1.0f32), g: (g + m).clamp(0.0f32, 1.0f32), b: (b + m).clamp(0.0f32, 1.0f32), a: 1.0f32 }
+}
+
+/// Parse `#rrggbb`.
+pub fn parse_hex(s: str) -> Option<Color> {
+    let t = s.trim()
+    let body = if t.starts_with("#") { t[1u64..t.len()].clone() } else { t.clone() }
+    if body.len() != 6u64 { return Option.None }
+    match (hex2(body, 0u64), hex2(body, 2u64), hex2(body, 4u64)) {
+        (.Some(r), .Some(g), .Some(b)) => Option.Some(Color { r: r.to_f32() / 255.0f32, g: g.to_f32() / 255.0f32, b: b.to_f32() / 255.0f32, a: 1.0f32 }),
+        _ => Option.None
+    }
+}
+
+priv fn hex2(s: str, at: u64) -> Option<u32> {
+    let a = hex1(s.byte(at), 0u32)
+    let b = hex1(s.byte(at + 1u64), 0u32)
+    match (a, b) {
+        (.Some(hi), .Some(lo)) => Option.Some((hi << 4u32) | lo),
+        _ => Option.None
+    }
+}
+priv fn hex1(c: u8, _pad: u32) -> Option<u32> {
+    let v = c.to_u32()
+    if v >= 48u32 && v <= 57u32 { return Option.Some(v - 48u32) }
+    if v >= 97u32 && v <= 102u32 { return Option.Some(v - 87u32) }
+    if v >= 65u32 && v <= 70u32 { return Option.Some(v - 55u32) }
+    Option.None
+}
+
+/// The hue covering the most of an image (BGRA bytes), weighted towards colours that read
+/// as colours. `None` for a grey image.
+priv fn accent_from_bgra(px: [u8]) -> Option<Color> {
+    let n = px.len() / 4u64
+    if n == 0u64 { return Option.None }
+    let w = Vec.filled<f32>(36u64, 0.0f32)
+    let sr = Vec.filled<f32>(36u64, 0.0f32)
+    let sg = Vec.filled<f32>(36u64, 0.0f32)
+    let sb = Vec.filled<f32>(36u64, 0.0f32)
+    let count = 0.0f32
+    for i in 0..n {
+        let at = i * 4u64
+        if px[at + 3u64] <= 128u8 { continue }
+        let c = Color { r: px[at + 2u64].to_f32() / 255.0f32, g: px[at + 1u64].to_f32() / 255.0f32, b: px[at].to_f32() / 255.0f32, a: 1.0f32 }
+        let hsl = c.hsl()
+        count += 1.0f32
+        let k = hsl.1 * (1.0f32 - (2.0f32 * hsl.2 - 1.0f32).abs())
+        if k < 0.06f32 { continue }
+        let bin = ((hsl.0 / 10.0f32).floor().to_u32() % 36u32).to_u64()
+        w[bin] += k
+        sr[bin] += c.r * k
+        sg[bin] += c.g * k
+        sb[bin] += c.b * k
+    }
+    let best = 0u64
+    let best_score = -1.0f32
+    for i in 0..36u64 {
+        let prev = if i == 0u64 { 35u64 } else { i - 1u64 }
+        let next = if i == 35u64 { 0u64 } else { i + 1u64 }
+        let score = w[i] + 0.6f32 * (w[prev] + w[next])
+        if score > best_score {
+            best_score = score
+            best = i
+        }
+    }
+    if w[best] <= 0.0f32 || w[best] < count * 0.004f32 { return Option.None }
+    let c = Color { r: sr[best] / w[best], g: sg[best] / w[best], b: sb[best] / w[best], a: 1.0f32 }
+    Option.Some(vivid(c))
+}
+
+/// Same hue, in the range where it works as an accent on dark and light glass.
+pub fn vivid(c: Color) -> Color {
+    let hsl = c.hsl()
+    let out = from_hsl(hsl.0, hsl.1.clamp(0.55f32, 0.85f32), hsl.2.clamp(0.58f32, 0.68f32))
+    for _ in 0..8 {
+        if out.contrast(rgb(0x131318u32)) >= 5.0f32 { break }
+        out = out.mix(white(), 0.08f32)
+    }
+    out
+}
+
+/// The glass palette: dark or light, all surfaces built from one accent.
+@derive(Show)
+pub struct Palette {
+    pub dark: bool,
+    pub text: Color,
+    pub dim: Color,
+    pub faint: Color,
+    pub card: Color,
+    pub track: Color,
+    pub raised: Color,
+    pub glow: Color,
+    pub line: Color,
+    pub accent: Color,
+    pub on_accent: Color,
+    pub tint_top: Color,
+    pub tint_bottom: Color,
+    pub solid: Color,
+    pub rim: Color,
+    pub good: Color,
+    pub warn: Color,
+    pub bad: Color
+}
+
+pub fn palette(dark: bool, accent: Color, strength: f32) -> Palette {
+    let hsl = accent.hsl()
+    let s = strength.clamp(0.3f32, 0.95f32)
+    let on_accent = if accent.contrast(rgb(0x101014u32)) >= accent.contrast(white()) { rgb(0x101014u32) } else { white() }
+    if dark {
+        let base = from_hsl(hsl.0, 0.16f32, 0.075f32)
+        let deep = from_hsl(hsl.0, 0.20f32, 0.055f32)
+        Palette {
+            dark: true,
+            text: rgb(0xF6F6F8u32),
+            dim: white().alpha(0.66f32),
+            faint: white().alpha(0.42f32),
+            card: white().alpha(0.065f32),
+            track: white().alpha(0.12f32),
+            raised: white().alpha(0.17f32),
+            glow: white().alpha(0.065f32),
+            line: white().alpha(0.09f32),
+            accent: accent,
+            on_accent: on_accent,
+            tint_top: base.alpha(s),
+            tint_bottom: deep.alpha((s + 0.08f32).min(0.97f32)),
+            solid: from_hsl(hsl.0, 0.10f32, 0.09f32),
+            rim: white().alpha(0.16f32),
+            good: rgb(0x4ADE80u32),
+            warn: rgb(0xFBBF24u32),
+            bad: rgb(0xF87171u32)
+        }
+    } else {
+        let sl = 1.0f32 - (1.0f32 - s) * 0.62f32
+        let base = from_hsl(hsl.0, 0.30f32, 0.97f32)
+        let ac = accent
+        let guard: u32 = 0
+        while ac.contrast(white()) < 4.5f32 && guard < 16 {
+            ac = ac.mix(black(), 0.06f32)
+            guard += 1
+        }
+        Palette {
+            dark: false,
+            text: rgb(0x16161Au32),
+            dim: black().alpha(0.62f32),
+            faint: black().alpha(0.44f32),
+            card: white().alpha(0.46f32),
+            track: black().alpha(0.08f32),
+            raised: white().alpha(0.88f32),
+            glow: black().alpha(0.045f32),
+            line: black().alpha(0.08f32),
+            accent: ac,
+            on_accent: white(),
+            tint_top: base.alpha(sl),
+            tint_bottom: base.mix(from_hsl(hsl.0, 0.35f32, 0.90f32), 0.6f32).alpha((sl + 0.06f32).min(0.97f32)),
+            solid: from_hsl(hsl.0, 0.16f32, 0.95f32),
+            rim: white().alpha(0.7f32),
+            good: rgb(0x16A34Au32),
+            warn: rgb(0xB45309u32),
+            bad: rgb(0xDC2626u32)
+        }
+    }
+}
+
+
+test "hsl round-trips for saturated colours" {
+    for c in [0x336699u32, 0xFFCC00u32, 0x10FF80u32, 0xD76689u32] {
+        let h = rgb(c).hsl()
+        let out = from_hsl(h.0, h.1, h.2)
+        assert (out.r * 255.0f32 - (((c >> 16u32) & 255u32).to_f32())).abs() < 1.5f32
+        assert (out.g * 255.0f32 - (((c >> 8u32) & 255u32).to_f32())).abs() < 1.5f32
+        assert (out.b * 255.0f32 - ((c & 255u32).to_f32())).abs() < 1.5f32
+    }
+    let g = rgb(0x7F7F7Fu32).hsl()
+    assert g.1 == 0.0f32
+}
+
+test "accent follows the image and ignores grey" {
+    let px = Vec.filled<u8>(900u64 * 4u64, 128u8)
+    for i in 0..900u64 { px[i * 4u64 + 3u64] = 255u8 }
+    let pink = [0x70u8, 0x50u8, 0xD0u8, 255u8]
+    for i in 0..300u64 {
+        let at = (600u64 + i) * 4u64
+        px[at] = pink[0]; px[at + 1u64] = pink[1]; px[at + 2u64] = pink[2]; px[at + 3u64] = pink[3]
+    }
+    let acc = accent_from_bgra(px.view_of())
+    if acc is .Some(c) {
+        let h = c.hsl().0
+        assert h > 320.0f32 && h < 360.0f32
+    } else { assert false }
+    let grey = Vec.filled<u8>(100u64 * 4u64, 64u8)
+    for i in 0..100u64 { grey[i * 4u64 + 3u64] = 255u8 }
+    assert accent_from_bgra(grey.view_of()).is_none()
+    assert accent_from_bgra(Vec.new<u8>().view_of()).is_none()
+}

@@ -49,7 +49,7 @@ test "unknown options are refused" {
 }
 
 test "version line is exact" {
-    assert version_line() == "Smooth Next 0.1.0\n"
+    assert version_line() == "Smooth Next 0.2.0\n"
     let h = help_text()
     assert h.contains("--try") && h.contains("--install") && h.contains("--uninstall") && h.contains("--quit") && h.contains("--restore")
 }
@@ -102,7 +102,6 @@ test "install paths" {
 
 // ------------------------------------------------ in-memory OS layers
 
-@derive(Copy)
 priv struct FakeDesktop {
     taskbar_visible: bool = true,
     hides: u64 = 0,
@@ -112,7 +111,11 @@ priv struct FakeDesktop {
     compositor_on: bool = false,
     compositor_starts: u64 = 0,
     compositor_stops: u64 = 0,
-    quits: u64 = 0
+    quits: u64 = 0,
+    guards: u64 = 0,
+    signals: u64 = 0,
+    single: bool = true,
+    guard_runs: u64 = 0
 }
 
 priv layer FakeTaskbar(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): TaskbarOs {
@@ -147,6 +150,22 @@ priv layer FakeWindows(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): Wind
         })
         0u8
     }
+    fn run_guard(_pid: u32) -> u8 {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| { d.guard_runs += 1 })
+        0u8
+    }
+    fn acquire_single() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| d.single)
+    }
+    fn signal_running() -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| { d.signals += 1 })
+        true
+    }
+    fn current_pid() -> u32 { 4242u32 }
+    fn launch_guard(_pid: u32) -> bool {
+        std.sync.Shared.with_mutex(desk, |mut d: FakeDesktop| { d.guards += 1 })
+        true
+    }
 }
 
 priv layer FakeCompositor(desk: std.sync.Shared<std.sync.Mutex<FakeDesktop>>): CompositorOs {
@@ -180,6 +199,7 @@ test "normal start hides the taskbar while running and restores it on exit" {
     assert d.bars_started == 1u64 && d.trial_runs == 0u64
     assert d.taskbar_visible
     assert d.compositor_starts == 1u64 && d.compositor_stops == 1u64 && !d.compositor_on
+    assert d.guards == 1u64
 }
 
 test "trial start never touches the taskbar" {
@@ -192,6 +212,7 @@ test "trial start never touches the taskbar" {
     assert d.hides == 0u64 && d.shows == 0u64
     assert d.trial_runs == 1u64
     assert d.taskbar_visible
+    assert d.guards == 0u64
 }
 
 test "start repairs a taskbar left hidden by a crashed copy" {
@@ -214,4 +235,159 @@ test "restore is idempotent" {
     let d = snapshot(desk)
     std.sync.Shared.release_mutex(move desk)
     assert d.taskbar_visible && d.shows == 2u64 && d.hides == 0u64
+}
+
+
+// ------------------------------------------------ Milestone 2: single instance, guard, restore
+
+test "a second launch signals the running copy and never opens a second bar" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop { single: false })
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert run_shell(false) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.signals == 1u64
+    assert d.bars_started == 0u64 && d.hides == 0u64 && d.guards == 0u64
+}
+
+test "the first launch becomes the single instance and starts the bar" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop {})
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert run_shell(false) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.bars_started == 1u64 && d.signals == 0u64
+}
+
+test "the guard runs its cleanup after the shell it watches ends" {
+    let desk = std.sync.Shared.new_mutex(FakeDesktop {})
+    provide { FakeTaskbar(desk), FakeWindows(desk), FakeCompositor(desk) } {
+        assert WindowOs.run_guard(4242u32) == 0u8
+    }
+    let d = snapshot(desk)
+    std.sync.Shared.release_mutex(move desk)
+    assert d.guard_runs == 1u64
+}
+
+// ------------------------------------------------ shapes and colour
+
+test "hex parsing agrees with rgb()" {
+    if parse_hex("#3b82f6") is .Some(c) {
+        assert (c.r * 255.0f32).round().to_u32() == 0x3Bu32
+        assert (c.g * 255.0f32).round().to_u32() == 0x82u32
+        assert (c.b * 255.0f32).round().to_u32() == 0xF6u32
+    } else { assert false }
+    if parse_hex("3B82F6") is .Some(d) {
+        assert d.r == rgb(0x3B82F6u32).r
+    } else { assert false }
+    assert parse_hex("#zzzzzz").is_none()
+    assert parse_hex("#12345").is_none()
+}
+
+test "palette text is readable in both themes" {
+    for h in 0..36u64 {
+        for dark in [true, false] {
+            let acc = vivid(from_hsl(h.to_f32() * 10.0f32, 0.9f32, 0.4f32))
+            let p = palette(dark, acc, 0.7f32)
+            assert p.text.contrast(p.solid) > 5.0f32
+            assert p.on_accent.contrast(p.accent) > 3.0f32
+        }
+    }
+}
+
+test "mixing and alpha" {
+    let a = rgb(0x000000u32)
+    let b = rgb(0xFFFFFFu32)
+    let m = a.mix(b, 0.5f32)
+    assert (m.r - 0.5f32).abs() < 1.0e-4f32 && m.a == 1.0f32
+    assert a.alpha(0.25f32).a == 0.25f32
+    assert a.luminance() < b.luminance()
+}
+
+// ------------------------------------------------ layout, display, render
+
+test "bar layout puts apps left and pills right" {
+    let l = bar_layout(640, 56, 96u32, 2u64, 3u64, true)
+    assert l.apps.len() == 2u64 && l.pins.len() == 3u64
+    assert l.apps[0].kind == KIND_APP && l.apps[0].x == 10 && l.apps[1].x == 48
+    assert l.pins[0].kind == KIND_PIN
+    assert l.clock.x == 266 && l.clock.w == 128
+    assert l.audio.x == 400 && l.net.x == 480 && l.power.x == 560
+    assert l.power.x + l.power.w == 634
+}
+
+test "layout hit testing finds each region" {
+    let l = bar_layout(640, 56, 96u32, 2u64, 3u64, true)
+    if l.hit(20, 28) is .Some(r) { assert r.kind == KIND_APP && r.id == 0u32 } else { assert false }
+    if l.hit(330, 28) is .Some(c) { assert c.kind == KIND_CLOCK } else { assert false }
+    if l.hit(437, 28) is .Some(a) { assert a.kind == KIND_AUDIO } else { assert false }
+    if l.hit(517, 28) is .Some(n) { assert n.kind == KIND_NET } else { assert false }
+    if l.hit(597, 28) is .Some(p) { assert p.kind == KIND_POWER } else { assert false }
+    assert l.hit(250, 28).is_none()
+    assert l.hit(0, 0).is_none()
+    assert l.hit(639, 55).is_none()
+}
+
+test "layout scales with DPI and never overflows" {
+    let l = bar_layout(1920, 112, 192u32, 4u64, 3u64, true)
+    assert l.clock.x == 1172 && l.clock.w == 256
+    let small = bar_layout(320, 56, 96u32, 6u64, 3u64, true)
+    for i in 0..small.apps.len() {
+        assert small.apps[i].x + small.apps[i].w <= small.clock.x
+    }
+    assert small.apps.len() < 6u64
+}
+
+test "render frame draws islands, labels and app buttons" {
+    let apps = Vec.new<AppItem>()
+    apps.push(AppItem { hwnd: 1u64, icon: 0u64, minimized: false, initial: "T", title: "Terminal" })
+    let s = Snapshot {
+        dpi: 96u32, trial: true, time: "14:05", date: "Mon 25 Dec",
+        volume: 42, muted: false, online: true, power_pct: 82, power_battery: true, power_charging: false,
+        apps: apps, hover_key: 0u32, hover_t: 0.0f32, press_t: 0.0f32, appear: 1.0f32,
+        accent: Option.Some(rgb(0x3B82F6u32)), light: false
+    }
+    let d = render_frame(640, 56, s)
+    assert d.size() > 500u64
+}
+
+test "muted volume and desktop power labels" {
+    assert volume_label(42, false) == "42%"
+    assert volume_label(42, true) == "Muted"
+    assert volume_label(0, false) == "Muted"
+    assert battery_label(-1, 0u8) == "AC"
+    assert battery_label(82, 2u8) == "82%+"
+    assert battery_label(40, 1u8) == "40%"
+    assert network_label(true) == "Online" && network_label(false) == "Offline"
+}
+
+// ------------------------------------------------ formatting
+
+test "clock and locale-aware dates" {
+    assert clock_hm(9u32, 5u32) == "09:05"
+    assert clock_hm(23u32, 59u32) == "23:59"
+    assert locale_from_tag("zh-CN") == LOCALE_ZH
+    assert locale_from_tag("pl_PL") == LOCALE_PL
+    assert locale_from_tag("en-US") == LOCALE_EN
+    assert locale_from_tag("de-DE") == LOCALE_EN
+    assert date_label(LOCALE_EN, 2026u32, 12u32, 25u32, 5u32) == "Fri 25 Dec"
+    assert date_label(LOCALE_ZH, 2026u32, 12u32, 25u32, 5u32) == "12月25日 周五"
+    assert date_label(LOCALE_PL, 2026u32, 12u32, 25u32, 5u32) == "pt 25 gru"
+    assert date_label(LOCALE_EN, 2026u32, 1u32, 4u32, 0u32) == "Sun 4 Jan"
+}
+
+// ------------------------------------------------ install helpers
+
+test "install paths and registry layout" {
+    assert shortcut_path("C:\\Users\\me\\AppData\\Roaming") == "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Smooth Next.lnk"
+    assert UNINSTALL_KEY == "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SmoothNext"
+    assert RUN_KEY == "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    assert uninstall_string("C:\\P\\smooth.exe") == "\"C:\\P\\smooth.exe\" --uninstall"
+    assert autostart_value("C:\\P\\smooth.exe") == "\"C:\\P\\smooth.exe\""
+    let cmd = self_delete_command("C:\\P\\smooth.exe", "C:\\P")
+    assert cmd.contains("ping") && cmd.contains("del /f /q") && cmd.contains("rmdir")
+    assert cmd.contains("C:\\P\\smooth.exe")
+    assert version_only() == "0.2.0"
 }

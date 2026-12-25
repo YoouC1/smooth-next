@@ -1,0 +1,81 @@
+/// A flat display list painted by the compositor or the GDI fallback.
+/// Layout and every colour are decided here in Blood; C only executes the commands.
+namespace smooth_next
+
+pub const OP_RECT: u32 = 1u32
+pub const OP_STROKE: u32 = 2u32
+pub const OP_TEXT: u32 = 3u32
+pub const OP_ICON: u32 = 4u32
+
+pub const ALIGN_LEFT: u32 = 0u32
+pub const ALIGN_CENTER: u32 = 1u32
+pub const ALIGN_RIGHT: u32 = 2u32
+
+pub const WEIGHT_NORMAL: u32 = 400u32
+pub const WEIGHT_SEMIBOLD: u32 = 600u32
+
+/// Byte buffer of 56-byte command headers followed by each command's payload.
+pub struct DisplayList {
+    b: std.bytes.Bytes
+}
+
+pub fn DisplayList.new() -> DisplayList {
+    DisplayList { b: std.bytes.Bytes.with_capacity(2048u64) }
+}
+
+priv fn DisplayList.empty(d: DisplayList) -> bool { d.b.is_empty() }
+pub fn DisplayList.size(d: DisplayList) -> u64 { d.b.len() }
+pub fn DisplayList.view(d: DisplayList) -> [u8] { d.b.view_of() }
+
+priv fn DisplayList.head(mut d: DisplayList, op: u32, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Color, size: f32, align: u32, weight: u32, len: u32) {
+    d.b.push_u32_le(op)
+    d.b.push_u32_le(x.to_bits())
+    d.b.push_u32_le(y.to_bits())
+    d.b.push_u32_le(w.to_bits())
+    d.b.push_u32_le(h.to_bits())
+    d.b.push_u32_le(radius.to_bits())
+    d.b.push_u32_le(c.r.to_bits())
+    d.b.push_u32_le(c.g.to_bits())
+    d.b.push_u32_le(c.b.to_bits())
+    d.b.push_u32_le(c.a.to_bits())
+    d.b.push_u32_le(size.to_bits())
+    d.b.push_u32_le(align)
+    d.b.push_u32_le(weight)
+    d.b.push_u32_le(len)
+}
+
+/// A filled rounded rectangle.
+pub fn DisplayList.fill(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Color) {
+    d.head(OP_RECT, x, y, w, h, radius, c, 0.0f32, 0u32, 0u32, 0u32)
+}
+
+/// A rounded rectangle outline.
+pub fn DisplayList.stroke(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radius: f32, width: f32, c: Color) {
+    d.head(OP_STROKE, x, y, w, h, radius, c, width, 0u32, 0u32, 0u32)
+}
+
+/// One line of text centred vertically in its box.
+pub fn DisplayList.text(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, size: f32, weight: u32, align: u32, c: Color, s: str) {
+    let sb = std.bytes.of_str(s)
+    let n = sb.len().to_u32()
+    d.head(OP_TEXT, x, y, w, h, 0.0f32, c, size, align, weight, n)
+    d.b.push_bytes(sb.view_of())
+}
+
+/// A window icon (HICON handle) drawn into a square box.
+pub fn DisplayList.icon(mut d: DisplayList, x: f32, y: f32, box: f32, handle: u64) {
+    d.head(OP_ICON, x, y, box, box, 0.0f32, Color { r: 1.0f32, g: 1.0f32, b: 1.0f32, a: 1.0f32 }, 0.0f32, 0u32, 0u32, 8u32)
+    d.b.push_u32_le((handle & 0xFFFFFFFFu64).to_u32())
+    d.b.push_u32_le((handle >> 32u32).to_u32())
+}
+
+test "display list encodes rounded rects, text and icons" {
+    let d = DisplayList.new()
+    assert d.empty()
+    d.fill(1.0f32, 2.0f32, 10.0f32, 20.0f32, 4.0f32, rgb(0xFF0000u32))
+    assert d.size() == 56u64
+    d.text(0.0f32, 0.0f32, 50.0f32, 20.0f32, 12.0f32, WEIGHT_NORMAL, ALIGN_CENTER, white(), "hi")
+    assert d.size() == 56u64 + 56u64 + 2u64
+    d.icon(0.0f32, 0.0f32, 16.0f32, 1234u64)
+    assert d.size() == 2u64 * 56u64 + 2u64 + 56u64 + 8u64
+}

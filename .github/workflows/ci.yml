@@ -55,7 +55,7 @@ jobs:
         run: |
           $out = (& .\dist\smooth.exe --version | Out-String).Trim()
           Write-Host "version output: [$out]"
-          if ($out -ne 'Smooth Next 0.1.0') { throw "unexpected --version output: $out" }
+          if ($out -ne 'Smooth Next 0.2.0') { throw "unexpected --version output: $out" }
           $p = Start-Process -FilePath .\dist\smooth.exe -ArgumentList '--version' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--version exited $($p.ExitCode)" }
           & .\dist\smooth.exe --bogus | Out-Null
