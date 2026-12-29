@@ -1,18 +1,19 @@
 # Smooth Next
 
-A shell for Windows 11: a floating bar of glass islands, written from scratch in [Blood](https://github.com/anomalyco/blood) 0.0.23.
+A shell for Windows 11: a floating bar of glass islands, written from scratch in [Blood](https://github.com/anomalyco/blood) 0.0.26.
 
 Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://github.com/fursonek/smooth) by fursonek.
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.3.1, Milestone 3b.** The Windows program is a real taskbar replacement: a glass bar painted with
+> **State: 0.4.0, Milestone 4.** The Windows program is a real taskbar replacement: a glass bar painted with
 > DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
 > closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
 > tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
-> Milestone 3b adds the Start/search launcher, Alt+Tab switcher with live thumbnails, Win+V clipboard history,
-> screenshot capture, calculator/quick-add commands and update staging. Settings UI, complete i18n, the updater
-> apply/rollback flow and per-monitor bars arrive in Milestone 4 (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> Milestone 3b adds the Start/search launcher, Alt+Tab switcher, Win+V clipboard history, screenshot capture,
+> calculator/quick-add commands. Milestone 4 adds the settings panel with live apply and scrolling, EN/ZH/PL
+> translations for the new surfaces and tray menu, per-monitor bar windows when enabled, drag reordering, the
+> verified self-updater with staged apply and automatic rollback, and a reproducible benchmark script.
 
 ## What is in this build
 
@@ -32,14 +33,15 @@ clipboard history with categories, pin/delete/paste and local-only opt-out, Win+
 BMP save and clipboard, and staged self-update download/SHA-256 verification.
 
 Milestone 4 adds: settings panel reachable from the bar menu, tray menu and launcher, with keyboard navigation,
-scrolling and live config apply; translated panel/settings/clipboard labels for EN/ZH/PL; updater confirmation flow
-(stage only after `--check-update` or the settings row), transactional apply on next start with SHA-256 re-check,
-`--update-watch` rollback if the new build does not confirm its first frame, and a benchmark script
-(`scripts/benchmark.ps1`). Known limits: the live bar is still one window on the primary monitor; drag reordering,
-the full reference island set and DWM acrylic visuals are not Windows 11 screenshot-verified; tray menu labels are
-English only; UIA accessibility names are limited to the window title.
+scrolling and live config apply; EN/ZH/PL translations for panels, settings, clipboard, updater messages and the
+tray menu; per-monitor bar windows when `all_screens` is enabled; drag reordering persisted in `order`; updater
+confirmation flow (stage only after `--check-update` or the settings row), transactional apply on next start with
+SHA-256 re-check, `--update-watch` rollback if the new build does not confirm its first frame, and a benchmark
+script (`scripts/benchmark.ps1`). Known limits: multi-monitor panels still anchor to the primary bar; the full
+reference island set, real Windows 11 DWM acrylic screenshots and UIA child-control names are not complete.
+Blood is pinned to `0.0.26`.
 
-Release size at Milestone 4: **749568 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
+Release size at Milestone 4: **794112 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
 
 ## Install (Windows 11, one line)
 
@@ -79,7 +81,7 @@ Installed copy: `%LOCALAPPDATA%\Programs\Smooth Next\smooth.exe`.
 
 ## Build from source
 
-Needs Blood 0.0.23 (pinned in `workspace.blood`).
+Needs Blood 0.0.26 (pinned in `workspace.blood`).
 
 ```powershell
 blood check

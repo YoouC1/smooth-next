@@ -219,6 +219,8 @@ test "panel labels localize across EN, ZH and PL" {
     assert tr(LOCALE_EN, "set_language") == "Language"
     assert tr(LOCALE_ZH, "clip_link") == "链接"
     assert tr(LOCALE_PL, "up_update_staged") != ""
+    assert tr(LOCALE_ZH, "show_bar") == "显示 Smooth Next"
+    assert tr(LOCALE_PL, "show_bar") == "Pokaż Smooth Next"
 }
 
 test "panels render lists" {

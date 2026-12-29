@@ -93,7 +93,8 @@ extern service SmoothC {
     fn open_file_location(@ptr path: [u16]) -> i32 = "sn_open_file_location";
     fn tray_add(hwnd: u64, callback: u32, @ptr tip: [u16]) -> i32 = "sn_tray_add";
     fn tray_remove() -> i32 = "sn_tray_remove";
-    fn tray_menu(hwnd: u64) -> i32 = "sn_tray_menu";
+    fn tray_menu(hwnd: u64, @ptr l_settings: [u16], @ptr l_show: [u16], @ptr l_restore: [u16], @ptr l_quit: [u16]) -> i32 = "sn_tray_menu";
+    fn set_a11y_name(hwnd: u64, @ptr name: [u16]) -> i32 = "sn_set_a11y_name";
     fn abm(op: u32, hwnd: u64, lparam: u64) -> u64 = "sn_abm";
     fn find_bars() -> i32 = "sn_find_bars";
     fn bar_at(i: i32) -> u64 = "sn_bar_at";
@@ -845,7 +846,7 @@ fn build_panel_data(cfg: Config, snap: Snapshot, flyout: u32, query: str, entrie
     } else {
         if flyout == FLYOUT_SWITCHER {
             d.title = tr(d.locale, "panel_switcher")
-            d.switch_vis = switcher_visible_list(sw.clone())
+            d.switch_vis = switcher_visible_list(sw)
             d.subtitle = "Type to filter - 1-9 to jump - Delete to close - Esc to cancel"
         } else {
             if flyout == FLYOUT_CLIPBOARD {
@@ -1133,7 +1134,7 @@ pub fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.
     let actual = from_wide(hb)
     if !checksum_matches(expected, actual) { return "Checksum mismatch: update rejected" }
     let st = win_join(ud, "state.txt")
-    let body = state_format("staged", info.tag.clone(), false)
+    let body = state_format("staged", info.tag, false)
     let _ = try { std.sys.Fs.write(st, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
     let msg = "Update staged: "
     msg.push(info.tag)
@@ -1141,6 +1142,13 @@ pub fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.
 }
 
 // ---------------------------------------------------------------- live layers
+
+@derive(Copy)
+struct ExtraBar {
+    hwnd: u64,
+    mon: Rect,
+    dpi: u32
+}
 
 pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User32, smooth_next.Kernel32, smooth_next.Syms, smooth_next.TaskbarOs, std.sys.Env, std.sys.Fs } {
     fn quit_running() -> bool {
@@ -1270,6 +1278,35 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let g0 = scene_geom(edge, dpi0, mon, 0u64, true, 0u32, 0i32)
         let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, g0.win_x, g0.win_y, g0.win_w, g0.win_h, 0u64, 0u64, inst, 0u64)
         if hwnd == 0u64 { return 1u8 }
+        let extras = Vec.new<ExtraBar>()
+        let mon_n = SmoothC.monitors_refresh()
+        let prim_i = SmoothC.primary_index()
+        if cfg.all_screens {
+            for mi in 0..mon_n {
+                if mi != prim_i {
+                    let ml = SmoothC.monitor_l(mi).to_i32()
+                    let mt = SmoothC.monitor_t(mi).to_i32()
+                    let mr = SmoothC.monitor_r(mi).to_i32()
+                    let mb = SmoothC.monitor_b(mi).to_i32()
+                    let mrect = Rect { x: ml, y: mt, w: mr - ml, h: mb - mt }
+                    let mdpi = SmoothC.monitor_dpi(mi)
+                    let md2 = if mdpi > 0i32 { mdpi.to_u32() } else { dpi0 }
+                    let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32)
+                    let eh = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, mg.win_x, mg.win_y, mg.win_w, mg.win_h, 0u64, 0u64, inst, 0u64)
+                    if eh != 0u64 {
+                        let _ = User32.show_window(eh, SW_SHOWNOACTIVATE)
+                        let _ = User32.update_window(eh)
+                        extras.push(ExtraBar { hwnd: eh, mon: mrect, dpi: md2 })
+                    }
+                }
+            }
+        }
+        let mon_seen = mon_n
+        let a11y = "Smooth Next — "
+        a11y.push(tr(locale, "start"))
+        let aw = wide(a11y)
+        defer keep(aw)
+        let _ = SmoothC.set_a11y_name(hwnd, aw.view_of())
         let _ = SmoothC.set_window_dark(hwnd, if dark { 1i32 } else { 0i32 })
         SmoothC.audio_set_hwnd(hwnd)
         let _ = SmoothC.shell_hook(hwnd)
@@ -1300,6 +1337,9 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let start_names = Vec.new<str>()
         let start_paths = Vec.new<str>()
         let dragging = false
+        let drag_exe = ""
+        let drag_x = 0i32
+        let drag_moved = false
         let flyout = 0u32
         let hidden = false
         let anim_on = false
@@ -1390,12 +1430,12 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                     flyout = FLYOUT_SWITCHER
                                     SmoothC.activate(hwnd)
                                 } else {
-                                    sw = switcher_move(sw.clone(), 1i32)
+                                    sw = switcher_move(sw, 1i32)
                                 }
                                 dirty = true
                             } else {
                                 if sw_show {
-                                    let cm = switcher_commit(sw.clone())
+                                    let cm = switcher_commit(sw)
                                     sw = cm.1
                                     if cm.0 != 0u64 { SmoothC.window_focus_hwnd(cm.0) }
                                     sw_show = false
@@ -1502,13 +1542,13 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                     } else {
                                                         if flyout == FLYOUT_SWITCHER {
                                                             if vk >= 49u64 && vk <= 57u64 {
-                                                                let j = digit_jump(vk.to_u8(), switcher_visible_list(sw.clone()).len())
-                                                                if j >= 0i32 { sw = switcher_move(sw.clone(), j - sw.selected); sw.selected = j }
+                                                                let j = digit_jump(vk.to_u8(), switcher_visible_list(sw).len())
+                                                                if j >= 0i32 { sw = switcher_move(sw, j - sw.selected); sw.selected = j }
                                                             } else {
-                                                                if vk == VK_DELETE { sw = switcher_drop_selected(sw.clone()) }
+                                                                if vk == VK_DELETE { sw = switcher_drop_selected(sw) }
                                                                 else {
                                                                     if vk == VK_RETURN {
-                                                                        let cm = switcher_commit(sw.clone())
+                                                                        let cm = switcher_commit(sw)
                                                                         sw = cm.1
                                                                         if cm.0 != 0u64 { SmoothC.window_focus_hwnd(cm.0) }
                                                                         sw_show = false
@@ -1635,6 +1675,35 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                         let pt = pt_of(eb.to_i64())
                         let mx = pt.0
                         let my = pt.1
+                        if drag_exe != "" {
+                            if (mx - drag_x).abs() > 12i32 { drag_moved = true }
+                            if drag_moved {
+                                let byy = my - cur_bar_oy
+                                let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                                if byy >= 0 && byy < cur_bar_h {
+                                    if l.hit(mx, byy) is .Some(reg) {
+                                        if reg.kind == KIND_APP {
+                                            let gi = reg.id.to_u64()
+                                            if gi < groups.len() {
+                                                let tex = groups[gi].exe.clone()
+                                                if lower_key(tex) != lower_key(drag_exe) {
+                                                    cfg.order = reorder_before(cfg.order.clone(), drag_exe, tex)
+                                                    let _ = save_config(cfg)
+                                                    let rowsn = build_rows(attn.view_of())
+                                                    let pinsn = effective_pins(cfg)
+                                                    let fgn = SmoothC.foreground()
+                                                    let gn = group_windows(rowsn, fgn, cfg.hidden_apps.view_of(), cfg.order.view_of(), pinsn.view_of())
+                                                    snap.apps = build_apps(gn, rowsn.view_of())
+                                                    groups = gn
+                                                    rows = rowsn
+                                                    dirty = true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if dragging && flyout == FLYOUT_VOLUME {
                             let trk = slider_track(cur_bar_w, cur_fly_h, dpi)
                             let v = slider_volume(mx - trk.x, trk.w)
@@ -1677,6 +1746,22 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                     dragging = true
                                     dirty = true
                                 }
+                                if flyout == 0u32 && my >= cur_bar_oy && my < cur_bar_oy + cur_bar_h {
+                                    let byy = my - cur_bar_oy
+                                    let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
+                                    if byy >= 0 && byy < cur_bar_h {
+                                        if l.hit(mx, byy) is .Some(reg) {
+                                            if reg.kind == KIND_APP {
+                                                let gi = reg.id.to_u64()
+                                                if gi < groups.len() {
+                                                    drag_exe = groups[gi].exe.clone()
+                                                    drag_x = mx
+                                                    drag_moved = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             } else {
                                 if code == WM_LBUTTONUP.to_u64() {
                                     let pt = pt_of(eb.to_i64())
@@ -1684,7 +1769,11 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                     let my = pt.1
                                     press = Animated.go(mut press, now, 0.0f32, motion.feedback())
                                     dragging = false
+                                    let skip_click = drag_moved
+                                    drag_exe = ""
+                                    drag_moved = false
                                     dirty = true
+                                    if !skip_click {
                                     let panel_click = false
                                     if flyout >= FLYOUT_LAUNCHER && my >= cur_fly_y && my < cur_fly_y + cur_fly_h {
                                         panel_click = true
@@ -1707,7 +1796,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                             }
                                         } else {
                                             if flyout == FLYOUT_SWITCHER {
-                                                let sv = switcher_visible_list(sw.clone())
+                                                let sv = switcher_visible_list(sw)
                                                 if row >= 0 && row.to_u64() < sv.len() {
                                                     SmoothC.window_focus_hwnd(sv[row.to_u64()].hwnd)
                                                     sw_show = false
@@ -2014,6 +2103,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                         }
                                     }
                                     }
+                                    }
                                 } else {
                                     if code == WM_RBUTTONUP.to_u64() {
                                         let pt = pt_of(eb.to_i64())
@@ -2092,7 +2182,15 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                 if code == TRAY_CALLBACK.to_u64() {
                                                     let ev = eb
                                                     if ev == WM_RBUTTONUP.to_u64() {
-                                                        let r = SmoothC.tray_menu(hwnd)
+                                                        let ts = wide(tr(locale, "settings"))
+                                                        let tw = wide(tr(locale, "show_bar"))
+                                                        let trb = wide(tr(locale, "restore_taskbar"))
+                                                        let tq = wide(tr(locale, "quit"))
+                                                        defer keep(ts)
+                                                        defer keep(tw)
+                                                        defer keep(trb)
+                                                        defer keep(tq)
+                                                        let r = SmoothC.tray_menu(hwnd, ts.view_of(), tw.view_of(), trb.view_of(), tq.view_of())
                                                         if r == 3i32 { quit = true } else {
                                                             if r == 2i32 { let _ = TaskbarOs.show() } else {
                                                                 if r == 4i32 {
@@ -2167,6 +2265,38 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             }
             if quit { break }
             let now = std.perf.now_ns()
+            let mn_now = SmoothC.monitor_count()
+            if mn_now != mon_seen {
+                mon_seen = mn_now
+                for xi in 0..extras.len() {
+                    let _ = SmoothC.gfx_detach(extras[xi].hwnd)
+                    let _ = User32.destroy(extras[xi].hwnd)
+                }
+                extras = Vec.new<ExtraBar>()
+                let pi2 = SmoothC.primary_index()
+                if cfg.all_screens {
+                    let mnn = SmoothC.monitors_refresh()
+                    for mi in 0..mnn {
+                        if mi != pi2 {
+                            let ml = SmoothC.monitor_l(mi).to_i32()
+                            let mt = SmoothC.monitor_t(mi).to_i32()
+                            let mr = SmoothC.monitor_r(mi).to_i32()
+                            let mb = SmoothC.monitor_b(mi).to_i32()
+                            let mrect = Rect { x: ml, y: mt, w: mr - ml, h: mb - mt }
+                            let mdpi = SmoothC.monitor_dpi(mi)
+                            let md2 = if mdpi > 0i32 { mdpi.to_u32() } else { dpi0 }
+                            let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32)
+                            let eh = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, mg.win_x, mg.win_y, mg.win_w, mg.win_h, 0u64, 0u64, inst, 0u64)
+                            if eh != 0u64 {
+                                let _ = User32.show_window(eh, SW_SHOWNOACTIVATE)
+                                let _ = User32.update_window(eh)
+                                extras.push(ExtraBar { hwnd: eh, mon: mrect, dpi: md2 })
+                            }
+                        }
+                    }
+                }
+                dirty = true
+            }
 
             let full = SmoothC.fullscreen_monitor() != 0
             let revealed = if hide_mode is .Always { SmoothC.cursor_edge(if edge is .Top { 0i32 } else { 1i32 }, scale_dpi(2, dpi)) != 0 } else { true }
@@ -2174,6 +2304,9 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             if want_hidden != hidden {
                 hidden = want_hidden
                 let _ = SmoothC.show_bar(hwnd, if hidden { 0i32 } else { 1i32 })
+                for xi in 0..extras.len() {
+                    let _ = SmoothC.show_bar(extras[xi].hwnd, if hidden { 0i32 } else { 1i32 })
+                }
                 if !hidden { appear = Animated.go(mut appear, now, 1.0f32, motion.panel()) }
                 dirty = true
             }
@@ -2211,12 +2344,12 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, 0.0f32, geom.bar_oy.to_f32(), snap)
                 let scene = DisplayList.new()
                 if flyout >= FLYOUT_LAUNCHER {
-                    let pd = build_panel_data(cfg, snap, flyout, if flyout == FLYOUT_LAUNCHER { launcher_q.clone() } else { clip_q.clone() }, launcher_list, if flyout == FLYOUT_LAUNCHER { launcher_sel } else { if flyout == FLYOUT_CLIPBOARD { clip_sel } else { if flyout == FLYOUT_SETTINGS { set_sel } else { sw.selected } } }, clips_vis, set_rows, sw.clone(), appear.value(now), set_msg.clone())
+                    let pd = build_panel_data(cfg, snap, flyout, if flyout == FLYOUT_LAUNCHER { launcher_q.clone() } else { clip_q.clone() }, launcher_list, if flyout == FLYOUT_LAUNCHER { launcher_sel } else { if flyout == FLYOUT_CLIPBOARD { clip_sel } else { if flyout == FLYOUT_SETTINGS { set_sel } else { sw.selected } } }, clips_vis, set_rows, sw, appear.value(now), set_msg)
                     let pdl = render_panel(geom.bar_w, geom.fly_h, dpi, flyout, pd)
                     scene.append(pdl)
                     if flyout == FLYOUT_SWITCHER {
                         SmoothC.thumb_clear()
-                        let sv = switcher_visible_list(sw.clone())
+                        let sv = switcher_visible_list(sw)
                         for i in 0..sv.len() {
                             if i >= 3u64 { break }
                             let r = switch_cell(geom.bar_w, dpi, i, sv.len())
@@ -2234,6 +2367,13 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 }
                 scene.append(bar_dl)
                 let _ = present(hwnd, scene, gfx_ok)
+                for xi in 0..extras.len() {
+                    let eb2 = extras[xi]
+                    let eg = scene_geom(edge, eb2.dpi, eb2.mon, snap.apps.len(), true, 0u32, 0i32)
+                    let _ = User32.set_window_pos(eb2.hwnd, 0xFFFFFFFFFFFFFFFFu64, eg.win_x, eg.win_y, eg.win_w, eg.win_h, 0x0050u32)
+                    let edl = render_frame_offset(eg.bar_w, eg.bar_h, 0.0f32, eg.bar_oy.to_f32(), snap)
+                    let _ = present(eb2.hwnd, edl, gfx_ok)
+                }
             }
             if moving && !anim_on {
                 let _ = User32.set_timer(hwnd, 2u64, 16u32, 0u64)
@@ -2256,6 +2396,10 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let _ = User32.kill_timer(hwnd, 1u64)
         let _ = User32.kill_timer(hwnd, 2u64)
         let _ = User32.kill_timer(hwnd, 3u64)
+        for xi in 0..extras.len() {
+            let _ = SmoothC.gfx_detach(extras[xi].hwnd)
+            let _ = User32.destroy(extras[xi].hwnd)
+        }
         let _ = User32.destroy(hwnd)
         0u8
     }

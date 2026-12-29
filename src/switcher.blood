@@ -147,7 +147,7 @@ test "switcher filter, delete and digits" {
     assert switcher_visible(f).len() == 1u64
     let b = switcher_backspace(f)
     assert b.filter == ""
-    let d = switcher_drop_selected(s.clone())
+    let d = switcher_drop_selected(s)
     assert d.entries.len() == 1u64
     assert digit_jump(49u8, 2u64) == 0i32
     assert digit_jump(57u8, 2u64) == -1i32

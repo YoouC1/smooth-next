@@ -29,6 +29,7 @@ extern i32 WINAPI GetMessageW(MSG *, HANDLE, u32, u32);
 extern i32 WINAPI TranslateMessage(const MSG *);
 extern i64 WINAPI DispatchMessageW(const MSG *);
 extern i32 WINAPI DestroyWindow(HANDLE);
+extern i32 WINAPI SetWindowTextW(HANDLE, LPCWSTR);
 extern i32 WINAPI DeleteDC(HDC);
 extern i32 WINAPI ReleaseDC(HANDLE, HDC);
 
@@ -857,14 +858,15 @@ int sn_tray_add(HWND hwnd, u32 callback, const u16 *tip) {
     return Shell_NotifyIconW(0, &nid) ? 1 : 0;
 }
 int sn_tray_remove(void) { return Shell_NotifyIconW(2, &nid) ? 1 : 0; }
-int sn_tray_menu(HWND hwnd) {
+int sn_set_a11y_name(HWND hwnd, const u16 *name) { return SetWindowTextW(hwnd, name) ? 1 : 0; }
+int sn_tray_menu(HWND hwnd, const u16 *l_settings, const u16 *l_show, const u16 *l_restore, const u16 *l_quit) {
     POINT p; GetCursorPos(&p);
     SetForegroundWindow(hwnd);
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, 0, 4, (const u16 *)u"Settings");
-    AppendMenuW(m, 0, 1, (const u16 *)u"Show Smooth Next");
-    AppendMenuW(m, 0, 2, (const u16 *)u"Restore taskbar");
-    AppendMenuW(m, 0, 3, (const u16 *)u"Quit");
+    AppendMenuW(m, 0, 4, l_settings);
+    AppendMenuW(m, 0, 1, l_show);
+    AppendMenuW(m, 0, 2, l_restore);
+    AppendMenuW(m, 0, 3, l_quit);
     i32 r = TrackPopupMenu(m, 0x0100 | 0x0002, p.x, p.y, 0, hwnd, NULL);
     DestroyMenu(m);
     return r;

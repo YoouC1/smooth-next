@@ -485,3 +485,37 @@ test "menu item sets depend on target" {
     let bar = bar_menu()
     assert bar.len() == 6u64 && bar[5].danger && bar[0].id == 20u32
 }
+
+/// Move `key` to the position of `target` in the order list, adding it when absent.
+pub fn reorder_before(move order: Vec<str>, key: str, target: str) -> Vec<str> {
+    let k = lower_key(key)
+    if k == "" || k == lower_key(target) { return order }
+    let out = Vec.new<str>()
+    for i in 0..order.len() {
+        if lower_key(order[i]) != k { out.push(order[i].clone()) }
+    }
+    let mut_added = false
+    let t = lower_key(target)
+    let fin = Vec.new<str>()
+    for i in 0..out.len() {
+        if lower_key(out[i]) == t && !mut_added {
+            fin.push(key.clone())
+            mut_added = true
+        }
+        fin.push(out[i].clone())
+    }
+    if !mut_added { fin.push(key.clone()) }
+    fin
+}
+
+test "reorder_before moves an app in persisted order" {
+    let o = Vec.new<str>()
+    o.push("a.exe")
+    o.push("b.exe")
+    o.push("c.exe")
+    let r = reorder_before(o.clone(), "c.exe", "a.exe")
+    assert r.len() == 3u64 && r[0] == "c.exe" && r[1] == "a.exe" && r[2] == "b.exe"
+    let r2 = reorder_before(o.clone(), "d.exe", "b.exe")
+    assert r2.len() == 4u64 && r2[0] == "a.exe" && r2[1] == "d.exe" && r2[2] == "b.exe"
+    assert reorder_before(o, "a.exe", "a.exe").len() == 3u64
+}

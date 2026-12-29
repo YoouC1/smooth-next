@@ -1,6 +1,6 @@
 # Smooth Next architecture
 
-Clean-slate Windows 11 desktop shell in Blood 0.0.23. Target: match `fursonek/smooth` and beat it on
+Clean-slate Windows 11 desktop shell in Blood 0.0.26. Target: match `fursonek/smooth` and beat it on
 startup, memory, idle CPU, frame pacing and languages, as one installable `smooth.exe`.
 
 ## 1. Shape of the program
@@ -55,7 +55,7 @@ Live layers (`*.Live`) call Win32. Tests provide in-memory layers backed by
 `std.sync.Shared<std.sync.Mutex<State>>` and assert sequences: trial never hides the taskbar, normal exit always
 shows it again, start repairs a taskbar left hidden by a crashed copy, restore is idempotent.
 
-Rules for layers in Blood 0.0.23: a layer states its `needs` once on its header, not on each op; a layer cannot
+Rules for layers in Blood 0.0.26: a layer states its `needs` once on its header, not on each op; a layer cannot
 `provide { std.sys.Host }`; pass shared state to a layer directly (not through `Shared.share`) and release it with
 `Shared.release_mutex`.
 
@@ -80,7 +80,7 @@ about 25 MB RAM, 0.4-0.9% idle CPU.
 | Idle CPU | 0.4-0.9% | <= 0.2%, 0 wakeups when nothing animates | no timers while idle; event driven |
 | Animation | 60 Hz springs | 120/240 Hz, interruptible springs, frame pacing on compositor clock | frame time histogram |
 
-Milestone 4 today: 749,568 bytes (732.0 KiB), GUI subsystem, 83 passing tests, 0 lint findings. Wine smoke verified CLI, launcher, settings apply/scroll, updater success/checksum failure/download failure and atomic apply/rollback; real Windows 11 DWM visuals, keyboard hooks and tray menu remain unverified.
+Milestone 4 today: 794,112 bytes (775.5 KiB), GUI subsystem, 85 passing tests, 0 lint findings. Wine smoke verified CLI, launcher, settings apply/scroll, updater success/checksum failure/download failure and atomic apply/rollback; real Windows 11 DWM visuals, keyboard hooks and tray menu remain unverified.
 
 ### Parity and upgrades
 
@@ -96,7 +96,7 @@ WARP software rendering fallback by default when no GPU device is available; com
 ## 4. Milestones
 
 ### Milestone 1 - foundation (done)
-Repo, GPL-3.0-only licence, pinned Blood 0.0.23 manifest, GUI-subsystem Windows exe, CLI parser for
+Repo, GPL-3.0-only licence, pinned Blood 0.0.26 manifest, GUI-subsystem Windows exe, CLI parser for
 `--version --try --install --uninstall --quit --restore --guard --help`, frameless bottom-centre bar window with a
 Blood `@c_fn` WndProc and message loop, OS boundary services with fake-layer tests, per-user copy install,
 PowerShell installer, CI and release workflows.
@@ -135,22 +135,26 @@ PowerShell installer, CI and release workflows.
 ### Milestone 4 - settings, languages, updates, benchmarks (done, with limits)
 - Settings panel from the bar menu, tray menu and launcher: keyboard navigation, scrolling, live apply and
   persistence; all settings rows and values localized.
-- i18n for Chinese, English and Polish for panels, settings, clipboard categories, updater messages and old menus;
-  system-language detection. Tray menu labels are still English in C.
+- i18n for Chinese, English and Polish for panels, settings, clipboard categories, updater messages, old menus and
+  the tray menu; system-language detection.
 - Self-updater: `--check-update` checks GitHub releases, downloads `smooth.exe` and `SHA256SUMS.txt`, rejects
   missing or mismatched checksums, stages state; on next start `apply_staged_update` re-verifies, swaps with a
   backup and spawns the new build; `--update-watch` rolls back and relaunches the old build if the new one never
   confirms its first frame.
 - Benchmarks: `scripts/benchmark.ps1` measures binary size, CLI/try startup, idle private memory and idle CPU
   against Smooth; frame pacing needs PresentMon. Real Windows 11 numbers were not available in this environment.
-- Limits: one bar window on the primary monitor, no drag reorder, partial island set, no UIA child-control names.
+- Per-monitor bars: additional bar windows are created for each monitor when `all_screens` is enabled, rebuilt on
+  monitor count changes and destroyed on exit; panels still anchor to the primary bar.
+- Drag reordering of app buttons persists `order` in `config.toml`; reordering is covered by model tests.
+- Accessibility: bar window text carries a localized accessible name; child-control UIA names are not implemented.
+- Limits: partial island set and real Windows 11 DWM screenshot verification still pending.
 
 ## 5. Build notes
 
-- `workspace.blood` pins `toolchain: "0.0.23"`.
+- `workspace.blood` pins `toolchain: "0.0.26"`.
 - Windows link libraries: kernel32, user32, gdi32, shell32, advapi32, ole32, dwmapi, dcomp, d2d1, dwrite, dxgi.
 - Linux host: `blood check`, `blood test` and `blood lint` work; a native Linux `blood build` cannot link Win32.
   Cross-compile with `blood build --release --target windows-x64` and `LIB` pointing at the MSVC CRT, UCRT and UM import libraries.
 - Blood cannot take a buffer address; use the `smooth_next_wide_addr` helper, and keep the buffer alive with `defer keep(buf)`
   because a buffer can be freed after its last use.
-- `let mut` is rejected in 0.0.23; locals are mutable until borrowed. Integer literals need a type suffix when nothing fixes their type.
+- `let mut` is rejected in 0.0.26; locals are mutable until borrowed. Integer literals need a type suffix when nothing fixes their type.

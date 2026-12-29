@@ -364,6 +364,15 @@ pub fn config_values(c: Config) -> Vec<str> {
     out
 }
 
+test "all-screens monitor policy toggles and persists" {
+    let c0 = config_default()
+    let c1 = config_cycle(c0.clone(), "all_screens")
+    assert c1.all_screens != c0.all_screens
+    let parsed = config_parse(config_encode(c1))
+    if parsed is .Some(p) { assert p.all_screens == c1.all_screens } else { assert false }
+    assert config_get(c1, "all_screens") == if c1.all_screens { "on" } else { "off" }
+}
+
 test "settings cycle edits values and preserves others" {
     let c = config_default()
     let c2 = config_cycle(c.clone(), "edge")

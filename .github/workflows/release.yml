@@ -8,8 +8,8 @@ permissions:
   contents: write
 
 env:
-  BLOOD_VERSION: 0.0.23
-  BLOOD_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+  BLOOD_VERSION: 0.0.26
+  BLOOD_SHA256: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
 
 jobs:
   release:
@@ -26,11 +26,11 @@ jobs:
             throw "tag $tag does not match package.blood version"
           }
 
-      - name: Install Blood 0.0.23 (SHA-256 pinned)
+      - name: Install Blood 0.0.26 (SHA-256 pinned)
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'blood.zip'
-          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-0.0.23-windows-x86_64.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-0.0.26-windows-x86_64.zip"
           Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
           $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:BLOOD_SHA256) { throw "Blood archive SHA-256 mismatch: $actual" }
