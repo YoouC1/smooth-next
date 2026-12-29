@@ -198,3 +198,45 @@ test "updater phase machine covers checksum failure and rollback" {
     assert next_phase(UP_VERIFYING, true, true, true, true, true) == UP_FAILED
     assert safe_name("smooth.exe") && !safe_name("../smooth.exe") && !safe_name("a\\b")
 }
+
+/// State file record: phase line, version tag, optional trial flag.
+pub fn state_format(phase: str, tag: str, trial: bool) -> str {
+    let s = phase.clone()
+    s.push("\n")
+    s.push(tag)
+    s.push("\n")
+    s.push(if trial { "trial" } else { "normal" })
+    s.push("\n")
+    s
+}
+
+pub fn state_phase(text: str) -> str {
+    let lines = text.lines()
+    if lines.len() == 0u64 { return "" }
+    lines[0].trim()
+}
+
+pub fn state_tag(text: str) -> str {
+    let lines = text.lines()
+    if lines.len() < 2u64 { return "" }
+    lines[1].trim()
+}
+
+pub fn state_trial(text: str) -> bool {
+    let lines = text.lines()
+    if lines.len() < 3u64 { return false }
+    lines[2].trim() == "trial"
+}
+
+pub fn state_is(text: str, phase: str) -> bool {
+    state_phase(text) == phase
+}
+
+test "update state record round-trips and drives apply/rollback" {
+    let a = state_format("staged", "v0.4.0", true)
+    assert state_is(a, "staged") && state_tag(a) == "v0.4.0" && state_trial(a)
+    let b = state_format("applied", "v0.4.0", false)
+    assert state_is(b, "applied") && !state_trial(b)
+    assert !state_is("", "staged") && !state_is("ok\n", "applied")
+    assert state_phase("pending") == "pending" && state_tag("pending") == ""
+}

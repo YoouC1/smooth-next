@@ -2,7 +2,7 @@
 namespace smooth_next
 
 pub const APP_NAME: str = "Smooth Next"
-pub const VERSION: str = "0.3.1"
+pub const VERSION: str = "0.4.0"
 
 @derive(Copy, Eq, Show)
 pub enum Edge { Bottom, Top }
@@ -21,6 +21,10 @@ pub enum Command {
     Guard { pid: u32 },
     /// Internal: detached launcher that starts `--guard` outside the shell's process tree.
     Watch { pid: u32 },
+    /// Internal: watchdog that rolls back a failed staged update.
+    UpdateWatch { pid: u32 },
+    /// Check GitHub for a newer release and stage it after checksum verification.
+    CheckUpdate,
     /// Print debug counters (wakeups and repaints).
     Stats,
     Version,
@@ -39,12 +43,19 @@ pub fn parse_args(args: Vec<str>) -> Command {
     if first == "--restore" { return Command.Restore }
     if first == "--version" || first == "-V" { return Command.Version }
     if first == "--stats" { return Command.Stats }
+    if first == "--check-update" { return Command.CheckUpdate }
     if first == "--help" || first == "-h" || first == "/?" { return Command.Help }
     if first == "--guard" {
         if args.len() < 2u64 { return Command.Unknown }
         let pid = std.num.parse_u64(args[1]) ?? 0u64
         if pid == 0u64 || pid > 0xFFFFFFFFu64 { return Command.Unknown }
         return Command.Guard { pid: pid.to_u32() }
+    }
+    if first == "--update-watch" {
+        if args.len() < 2u64 { return Command.Unknown }
+        let pid = std.num.parse_u64(args[1]) ?? 0u64
+        if pid == 0u64 || pid > 0xFFFFFFFFu64 { return Command.Unknown }
+        return Command.UpdateWatch { pid: pid.to_u32() }
     }
     if first == "--watch" {
         if args.len() < 2u64 { return Command.Unknown }
@@ -56,11 +67,11 @@ pub fn parse_args(args: Vec<str>) -> Command {
 }
 
 pub fn version_line() -> str {
-    "Smooth Next 0.3.1\n"
+    "Smooth Next 0.4.0\n"
 }
 
 pub fn help_text() -> str {
-    let h = "Smooth Next 0.3.1 - a glass taskbar shell for Windows 11, written in Blood\n\nsmooth [option]\n"
+    let h = "Smooth Next 0.4.0 - a glass taskbar shell for Windows 11, written in Blood\n\nsmooth [option]\n"
     h.push("  (nothing)     start, taking the place of the Windows taskbar\n")
     h.push("                env: SMOOTH_NEXT_EDGE=top|bottom, SMOOTH_NEXT_ACCENT=#rrggbb\n")
     h.push("  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken\n")
@@ -69,6 +80,7 @@ pub fn help_text() -> str {
     h.push("  --quit        end the running copy\n")
     h.push("  --restore     bring the Windows taskbar back\n")
     h.push("  --stats       print debug counters (wakeups, repaints)\n")
+    h.push("  --check-update  check GitHub releases, verify SHA-256 and stage an update\n")
     h.push("  --version     print the version\n")
     h.push("  --help        show this help\n")
     h

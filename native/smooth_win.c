@@ -861,6 +861,7 @@ int sn_tray_menu(HWND hwnd) {
     POINT p; GetCursorPos(&p);
     SetForegroundWindow(hwnd);
     HMENU m = CreatePopupMenu();
+    AppendMenuW(m, 0, 4, (const u16 *)u"Settings");
     AppendMenuW(m, 0, 1, (const u16 *)u"Show Smooth Next");
     AppendMenuW(m, 0, 2, (const u16 *)u"Restore taskbar");
     AppendMenuW(m, 0, 3, (const u16 *)u"Quit");
@@ -2050,7 +2051,7 @@ int sn_sha256_file(const u16 *path, u16 *hexout, int cap) {
     HANDLE f = CreateFileW(path, 0x80000000, 1, NULL, 3, 0x80, NULL);
     if (!f || f == (HANDLE)(i64)-1) return 0;
     usize prov = 0;
-    if (!acq(&prov, NULL, NULL, 1, 0xF0000000u)) { CloseHandle(f); return 0; }
+    if (!acq(&prov, NULL, NULL, 24, 0xF0000000u)) { CloseHandle(f); return 0; }
     usize h = 0;
     if (!cch(prov, 0x800C, 0, 0, &h)) { crc(prov, 0); CloseHandle(f); return 0; }
     typedef i32 (WINAPI *ReadFile2_t)(HANDLE, void *, u32, u32 *, void *);

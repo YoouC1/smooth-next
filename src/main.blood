@@ -19,8 +19,12 @@ pub fn main() -> u8 {
                 console_write(msg)
                 2u8
             },
-            .Run => run_shell(false),
-            .Try => run_shell(true),
+            .Run => {
+                if apply_staged_update(false) { 0u8 } else { run_shell(false) }
+            },
+            .Try => {
+                if apply_staged_update(true) { 0u8 } else { run_shell(true) }
+            },
             .Quit => {
                 let _ = WindowOs.quit_running()
                 0u8
@@ -38,6 +42,15 @@ pub fn main() -> u8 {
                 let s = stats_line()
                 console_write(s)
                 0u8
+            },
+            .CheckUpdate => {
+                let s = check_update_text()
+                s.push("\n")
+                console_write(s)
+                0u8
+            },
+            .UpdateWatch { pid: pid } => {
+                run_update_watch(pid)
             },
             .Install => {
                 if InstallOs.install() { 0u8 } else { 1u8 }

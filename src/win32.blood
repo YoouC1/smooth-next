@@ -527,7 +527,7 @@ pub fn taskbar_cover_again() -> bool needs { smooth_next.SmoothC, std.sys.Env, s
 
 pub fn stats_line() -> str needs { smooth_next.SmoothC } {
     let p = SmoothC.stats_packed()
-    let s = "Smooth Next 0.3.1 stats: wakeups="
+    let s = "Smooth Next 0.4.0 stats: wakeups="
     s.push(std.text.show(p >> 32u32))
     s.push(" repaints=")
     s.push(std.text.show(p & 0xFFFFFFFFu64))
@@ -838,23 +838,23 @@ fn build_panel_data(cfg: Config, snap: Snapshot, flyout: u32, query: str, entrie
     d.appear = appear
     d.selected = selected
     if flyout == FLYOUT_LAUNCHER {
-        d.title = "Search apps"
+        d.title = tr(d.locale, "panel_launcher")
         d.query = query.clone()
         d.entries = entries.clone()
         d.subtitle = msg.clone()
     } else {
         if flyout == FLYOUT_SWITCHER {
-            d.title = "Switch windows"
+            d.title = tr(d.locale, "panel_switcher")
             d.switch_vis = switcher_visible_list(sw.clone())
             d.subtitle = "Type to filter - 1-9 to jump - Delete to close - Esc to cancel"
         } else {
             if flyout == FLYOUT_CLIPBOARD {
-                d.title = "Clipboard history"
+                d.title = tr(d.locale, "panel_clipboard")
                 d.clips = clips.clone()
                 d.query = query.clone()
                 d.subtitle = "Enter pastes - Tab pins - Delete removes - Esc closes"
             } else {
-                d.title = "Settings"
+                d.title = tr(d.locale, "panel_settings")
                 d.settings = set_rows.clone()
                 d.values = config_values(cfg)
                 d.subtitle = msg.clone()
@@ -876,6 +876,123 @@ fn str_cat(a: str, b: str) -> str {
     let s = a.clone()
     s.push(b)
     s
+}
+
+
+/// Verify and swap a staged executable on the next start. Returns true when a
+/// new process was started and this one should exit.
+pub fn apply_staged_update(trial: bool) -> bool needs { smooth_next.SmoothC, std.sys.Env, std.sys.Fs, smooth_next.Kernel32 } {
+    if SmoothC.instance_running() != 0 { return false }
+    let d = data_dir()
+    if d == "" { return false }
+    let ud = win_join(d, "update")
+    let stp = win_join(ud, "state.txt")
+    let stxt = try { std.sys.Fs.read_text(stp)? } catch { std.sys.IoError { .. } => "missing", std.Malformed => "missing" }
+    if !state_is(stxt, "staged") { return false }
+    let ep = win_join(ud, "smooth.exe.new")
+    let sp = win_join(ud, "SHA256SUMS.txt")
+    let ep_ok = try { std.sys.Fs.exists(ep)? } catch { std.sys.IoError { .. } => false }
+    let sums_ok = try { std.sys.Fs.exists(sp)? } catch { std.sys.IoError { .. } => false }
+    if !ep_ok || !sums_ok {
+        let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("failed", state_tag(stxt), trial)))?; true } catch { std.sys.IoError { .. } => false }
+        return false
+    }
+    let sums = try { std.sys.Fs.read_text(sp)? } catch { std.sys.IoError { .. } => "missing", std.Malformed => "missing" }
+    let expected = match parse_checksum(sums, "smooth.exe") { .Some(h) => h, .None => "" }
+    let hb = Vec.filled<u16>(80u64, 0u16)
+    defer keep(hb)
+    let epw = wide(ep)
+    defer keep(epw)
+    let actual = if SmoothC.sha256_file(epw.view_of(), hb.view_of(), 80i32) != 0 { from_wide(hb) } else { "" }
+    if !checksum_matches(expected, actual) {
+        let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("failed", state_tag(stxt), trial)))?; true } catch { std.sys.IoError { .. } => false }
+        return false
+    }
+    let exe = exe_path()
+    if exe == "" { return false }
+    // Watchdog runs the old image already loaded in memory and rolls back if the
+    // new version does not reach its first frame.
+    let mw = wide(exe)
+    let aw = "--update-watch "
+    aw.push(std.text.show(SmoothC.pid().to_u32()))
+    let wargs = wide(aw)
+    defer keep(mw)
+    defer keep(wargs)
+    let _ = SmoothC.spawn_detached(mw.view_of(), wargs.view_of())
+    let bak = win_join(ud, "smooth.exe.old")
+    let exc = wide(exe)
+    let bakw = wide(bak)
+    defer keep(exc)
+    defer keep(bakw)
+    if SmoothC.file_replace(exc.view_of(), bakw.view_of()) == 0 { return false }
+    let epw2 = wide(ep)
+    let exc2 = wide(exe)
+    defer keep(epw2)
+    defer keep(exc2)
+    if SmoothC.file_replace(epw2.view_of(), exc2.view_of()) == 0 {
+        let b2 = wide(bak)
+        let e2 = wide(exe)
+        defer keep(b2)
+        defer keep(e2)
+        let _ = SmoothC.file_replace(b2.view_of(), e2.view_of())
+        let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("rollback", state_tag(stxt), trial)))?; true } catch { std.sys.IoError { .. } => false }
+        return false
+    }
+    let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("applied", state_tag(stxt), trial)))?; true } catch { std.sys.IoError { .. } => false }
+    let me = wide(exe)
+    let args = wide(if trial { "--try" } else { "" })
+    defer keep(me)
+    defer keep(args)
+    let _ = SmoothC.spawn_detached(me.view_of(), args.view_of())
+    true
+}
+
+/// Called once the new build has created its window; confirms the update.
+pub fn mark_update_ok() needs { std.sys.Env, std.sys.Fs } {
+    let d = data_dir()
+    if d == "" { return }
+    let stp = win_join(win_join(d, "update"), "state.txt")
+    let stxt = try { std.sys.Fs.read_text(stp)? } catch { std.sys.IoError { .. } => "missing", std.Malformed => "missing" }
+    if state_is(stxt, "applied") {
+        let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("ok", state_tag(stxt), state_trial(stxt))))?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+/// Rollback watchdog: wait for the old process to exit, give the new binary a
+/// few seconds to confirm startup, then restore the previous executable.
+pub fn run_update_watch(pid: u32) -> u8 needs { smooth_next.SmoothC, std.sys.Env, std.sys.Fs, smooth_next.Kernel32 } {
+    let _ = SmoothC.wait_exit_code(pid.to_i32())
+    SmoothC.sleep(4000u32)
+    let d = data_dir()
+    if d == "" { return 1u8 }
+    let ud = win_join(d, "update")
+    let stp = win_join(ud, "state.txt")
+    let stxt = try { std.sys.Fs.read_text(stp)? } catch { std.sys.IoError { .. } => "missing", std.Malformed => "missing" }
+    if state_is(stxt, "applied") {
+        let exe = exe_path()
+        let bak = win_join(ud, "smooth.exe.old")
+        let exw = wide(exe)
+        let bakw = wide(bak)
+        let bad = win_join(ud, "smooth.exe.failed")
+        let badw = wide(bad)
+        defer keep(exw)
+        defer keep(bakw)
+        defer keep(badw)
+        let _ = SmoothC.file_replace(exw.view_of(), badw.view_of())
+        let exw2 = wide(exe)
+        let bakw2 = wide(bak)
+        defer keep(exw2)
+        defer keep(bakw2)
+        if SmoothC.file_replace(bakw2.view_of(), exw2.view_of()) != 0 {
+            let _ = try { std.sys.Fs.write(stp, std.bytes.of_str(state_format("rollback", state_tag(stxt), state_trial(stxt))))?; true } catch { std.sys.IoError { .. } => false }
+            let me = wide(exe)
+            let args = wide(if state_trial(stxt) { "--try" } else { "" })
+            defer keep(me)
+            defer keep(args)
+            let _ = SmoothC.spawn_detached(me.view_of(), args.view_of())
+        }
+    }
+    0u8
 }
 
 fn build_launcher(query: str) -> Vec<LaunchEntry> needs { smooth_next.SmoothC } {
@@ -904,6 +1021,7 @@ fn build_launcher(query: str) -> Vec<LaunchEntry> needs { smooth_next.SmoothC } 
         let tg = from_wide(tb)
         if nm != "" { out.push(LaunchEntry { kind: LK_STEAM, title: nm, subtitle: "Steam game", target: tg, icon: 0u64 }) }
     }
+    out.push(LaunchEntry { kind: LK_ACTION, title: "Settings", subtitle: "Settings", target: "panel:settings", icon: 0u64 })
     let qa = quick_add(query)
     if qa.kind == QA_MATH {
         let title = "= "
@@ -974,7 +1092,7 @@ fn launch_entry(e: LaunchEntry) needs { smooth_next.SmoothC } {
     }
 }
 
-fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.sys.Fs } {
+pub fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.sys.Fs } {
     let d = data_dir()
     if d == "" { return "No data folder" }
     let ud = win_join(d, "update")
@@ -991,7 +1109,7 @@ fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.sys.
         .Some(i) => i,
         .None => return "No release information found"
     }
-    if !version_newer(info.tag, "0.3.1") { return str_cat("Up to date: ", "0.3.1") }
+    if !version_newer(info.tag, "0.4.0") { return str_cat("Up to date: ", "0.4.0") }
     let ep = win_join(ud, "smooth.exe.new")
     let sp = win_join(ud, "SHA256SUMS.txt")
     let ew = wide(info.exe_url)
@@ -1015,8 +1133,7 @@ fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.sys.
     let actual = from_wide(hb)
     if !checksum_matches(expected, actual) { return "Checksum mismatch: update rejected" }
     let st = win_join(ud, "state.txt")
-    let body = "staged\n"
-    body.push(info.tag.clone())
+    let body = state_format("staged", info.tag.clone(), false)
     let _ = try { std.sys.Fs.write(st, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
     let msg = "Update staged: "
     msg.push(info.tag)
@@ -1161,6 +1278,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         if cfg.clipboard { let _ = SmoothC.clipboard_listen(hwnd, 1i32) }
         let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
         let _ = User32.update_window(hwnd)
+        mark_update_ok()
 
         let tip = wide("Smooth Next")
         defer keep(tip)
@@ -1362,9 +1480,16 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                                 if vk == VK_RETURN {
                                                                     launcher_sel = nav_index(launcher_sel, launcher_list.len(), NAV_ENTER)
                                                                     if launcher_sel >= 0i32 && launcher_sel.to_u64() < launcher_list.len() {
-                                                                        launch_entry(entry_clone(launcher_list[launcher_sel.to_u64()]))
-                                                                    }
-                                                                    flyout = FLYOUT_NONE
+                                                                        let le = entry_clone(launcher_list[launcher_sel.to_u64()])
+                                                                        if le.target == "panel:settings" {
+                                                                            flyout = FLYOUT_SETTINGS
+                                                                            set_sel = 0i32
+                                                                            set_msg = ""
+                                                                        } else {
+                                                                            launch_entry(le)
+                                                                            flyout = FLYOUT_NONE
+                                                                        }
+                                                                    } else { flyout = FLYOUT_NONE }
                                                                 } else {
                                                                     if vk == VK_BACK && launcher_q.len() > 0u64 {
                                                                         launcher_q = launcher_q[0u64..launcher_q.len() - 1u64].clone()
@@ -1447,7 +1572,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                                                     set_msg = check_update_text()
                                                                                 } else {
                                                                                     if key == "about" {
-                                                                                        set_msg = "Smooth Next 0.4.0 - GPL-3.0-only"
+                                                                                        set_msg = tr(locale, "about_text")
                                                                                     } else {
                                                                                         cfg = config_cycle(cfg, key)
                                                                                         let _ = save_config(cfg)
@@ -1566,10 +1691,19 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                         let fy = my - cur_fly_y
                                         let row = panel_row_at(cur_bar_w, dpi, fy)
                                         if flyout == FLYOUT_LAUNCHER && row >= 0 {
-                                            launcher_sel = row
-                                            if row.to_u64() < launcher_list.len() {
-                                                launch_entry(entry_clone(launcher_list[row.to_u64()]))
-                                                flyout = FLYOUT_NONE
+                                            let lstart = panel_scroll(launcher_sel, launcher_list.len(), 8u64)
+                                            let lrow = row.to_u64() + lstart
+                                            launcher_sel = lrow.to_i32()
+                                            if lrow < launcher_list.len() {
+                                                let le = entry_clone(launcher_list[lrow])
+                                                if le.target == "panel:settings" {
+                                                    flyout = FLYOUT_SETTINGS
+                                                    set_sel = 0i32
+                                                    set_msg = ""
+                                                } else {
+                                                    launch_entry(le)
+                                                    flyout = FLYOUT_NONE
+                                                }
                                             }
                                         } else {
                                             if flyout == FLYOUT_SWITCHER {
@@ -1581,10 +1715,12 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                 }
                                             } else {
                                                 if flyout == FLYOUT_CLIPBOARD && row >= 0 {
-                                                    clip_sel = row
                                                     let visc = history_filter(clip_items.clone(), clip_cat, clip_q)
-                                                    if row.to_u64() < visc.len() {
-                                                        let it = clip_copy_pub(visc[row.to_u64()])
+                                                    let cstart = panel_scroll(clip_sel, visc.len(), 8u64)
+                                                    let crow = row.to_u64() + cstart
+                                                    clip_sel = crow.to_i32()
+                                                    if crow < visc.len() {
+                                                        let it = clip_copy_pub(visc[crow])
                                                         if it.kind == CB_IMAGE {
                                                             let w = wide(it.text)
                                                             defer keep(w)
@@ -1603,9 +1739,12 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                         flyout = FLYOUT_NONE
                                                     }
                                                 } else {
-                                                    if flyout == FLYOUT_SETTINGS && row >= 0 && row.to_u64() < set_rows.len() {
-                                                        set_sel = row
-                                                        let key = set_rows[row.to_u64()].key.clone()
+                                                    if flyout == FLYOUT_SETTINGS && row >= 0 {
+                                                        let sstart = panel_scroll(set_sel, set_rows.len(), 8u64)
+                                                        let srow = row.to_u64() + sstart
+                                                        if srow < set_rows.len() {
+                                                        set_sel = srow.to_i32()
+                                                        let key = set_rows[srow].key.clone()
                                                         if key != "check_update" && key != "about" {
                                                             cfg = config_cycle(cfg, key)
                                                             let _ = save_config(cfg)
@@ -1618,6 +1757,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                             snap.locale = locale
                                                             snap.accent = accent
                                                             snap.light = !config_is_dark(cfg, SmoothC.apps_light_theme() != 0)
+                                                        }
                                                         }
                                                     }
                                                 }
@@ -1955,7 +2095,15 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                         let r = SmoothC.tray_menu(hwnd)
                                                         if r == 3i32 { quit = true } else {
                                                             if r == 2i32 { let _ = TaskbarOs.show() } else {
+                                                                if r == 4i32 {
+                                                                    flyout = FLYOUT_SETTINGS
+                                                                    set_sel = 0i32
+                                                                    set_msg = ""
+                                                                    SmoothC.activate(hwnd)
+                                                                    dirty = true
+                                                                } else {
                                                                 if r == 1i32 { let _ = SmoothC.show_bar(hwnd, 1) }
+                                                                }
                                                             }
                                                         }
                                                     } else {

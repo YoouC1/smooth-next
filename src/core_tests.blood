@@ -49,7 +49,7 @@ test "unknown options are refused" {
 }
 
 test "version line is exact" {
-    assert version_line() == "Smooth Next 0.3.1\n"
+    assert version_line() == "Smooth Next 0.4.0\n"
     let h = help_text()
     assert h.contains("--try") && h.contains("--install") && h.contains("--uninstall") && h.contains("--quit") && h.contains("--restore")
 }
@@ -392,5 +392,5 @@ test "install paths and registry layout" {
     let cmd = self_delete_command("C:\\P\\smooth.exe", "C:\\P")
     assert cmd.contains("ping") && cmd.contains("del /f /q") && cmd.contains("rmdir")
     assert cmd.contains("C:\\P\\smooth.exe")
-    assert version_only() == "0.3.1"
+    assert version_only() == "0.4.0"
 }

@@ -60,6 +60,14 @@ pub fn panel_row_at(w: i32, dpi: u32, y: i32) -> i32 {
     (y - top) / rh
 }
 
+/// First visible row so the selected item stays in an eight-row viewport.
+pub fn panel_scroll(sel: i32, count: u64, visible: u64) -> u64 {
+    if visible == 0u64 || count <= visible { return 0u64 }
+    let s = if sel < 0i32 { 0u64 } else { sel.to_u64() }
+    if s < visible { return 0u64 }
+    s - visible + 1u64
+}
+
 pub fn switch_cell(w: i32, dpi: u32, idx: u64, n: u64) -> Rect {
     let m = scale_dpi(12, dpi)
     let top = scale_dpi(46, dpi)
@@ -101,9 +109,11 @@ pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> Displa
         if d.entries.len() == 0u64 {
             out.text(pad, scale_dpi(70, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, tr(d.locale, "no_apps"))
         }
-        for i in 0..d.entries.len() {
-            if i >= 8u64 { break }
-            let r = panel_row(w, dpi, i)
+        let lstart = panel_scroll(d.selected, d.entries.len(), 8u64)
+        for j in 0..8u64 {
+            let i = lstart + j
+            if i >= d.entries.len() { break }
+            let r = panel_row(w, dpi, j)
             let sel = d.selected == i.to_i32()
             if sel { out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), p.accent.alpha(0.30f32)) }
             else { out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), p.card.alpha(0.45f32)) }
@@ -111,7 +121,7 @@ pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> Displa
                 out.icon(r.x.to_f32() + scale_dpi(4, dpi).to_f32(), r.y.to_f32() + scale_dpi(2, dpi).to_f32(), scale_dpi(26, dpi).to_f32(), d.entries[i].icon)
             }
             out.text(r.x.to_f32() + scale_dpi(34, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(40, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, d.entries[i].title)
-            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(8, dpi).to_f32(), r.h.to_f32(), scale_dpi(9, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_RIGHT, p.dim, d.entries[i].subtitle)
+            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(8, dpi).to_f32(), r.h.to_f32(), scale_dpi(9, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_RIGHT, p.dim, ui_label(d.locale, d.entries[i].subtitle))
         }
     } else {
         if kind == FLYOUT_SWITCHER {
@@ -136,11 +146,13 @@ pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> Displa
         } else {
             if kind == FLYOUT_CLIPBOARD {
                 if d.clips.len() == 0u64 {
-                    out.text(pad, scale_dpi(70, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, "Clipboard history is empty")
+                    out.text(pad, scale_dpi(70, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, tr(d.locale, "clip_empty"))
                 }
-                for i in 0..d.clips.len() {
-                    if i >= 8u64 { break }
-                    let r = panel_row(w, dpi, i)
+                let cstart = panel_scroll(d.selected, d.clips.len(), 8u64)
+                for j in 0..8u64 {
+                    let i = cstart + j
+                    if i >= d.clips.len() { break }
+                    let r = panel_row(w, dpi, j)
                     let sel = d.selected == i.to_i32()
                     out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), if sel { p.accent.alpha(0.30f32) } else { p.card.alpha(0.45f32) })
                     let text = d.clips[i].text.clone()
@@ -149,7 +161,7 @@ pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> Displa
                         out.fill(r.x.to_f32() + scale_dpi(6, dpi).to_f32(), r.y.to_f32() + scale_dpi(8, dpi).to_f32(), scale_dpi(16, dpi).to_f32(), scale_dpi(16, dpi).to_f32(), scale_dpi(4, dpi).to_f32(), parse_hex(d.clips[i].text) ?? p.accent)
                     }
                     out.text(r.x.to_f32() + scale_dpi(30, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(90, dpi).to_f32(), r.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, text)
-                    let meta = category_label(d.clips[i].kind)
+                    let meta = ui_label(d.locale, category_label(d.clips[i].kind))
                     let pin_s = if d.clips[i].pinned { " *" } else { "" }
                     let label = meta.clone()
                     label.push(pin_s)
@@ -157,14 +169,19 @@ pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> Displa
                 }
             } else {
                 if kind == FLYOUT_SETTINGS {
-                    for i in 0..d.settings.len() {
-                        if i >= 8u64 { break }
-                        let r = panel_row(w, dpi, i)
+                    let sstart = panel_scroll(d.selected, d.settings.len(), 8u64)
+                    for j in 0..8u64 {
+                        let i = sstart + j
+                        if i >= d.settings.len() { break }
+                        let r = panel_row(w, dpi, j)
                         let sel = d.selected == i.to_i32()
                         out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), if sel { p.accent.alpha(0.30f32) } else { p.card.alpha(0.45f32) })
-                        out.text(r.x.to_f32() + scale_dpi(10, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(150, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, d.settings[i].title)
+                        let skey = "set_"
+                        skey.push(d.settings[i].key)
+                        let stitle = tr(d.locale, skey)
+                        out.text(r.x.to_f32() + scale_dpi(10, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(150, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, if stitle != "" { stitle } else { d.settings[i].title.clone() })
                         if i < d.values.len() {
-                            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(10, dpi).to_f32(), r.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_RIGHT, p.accent, d.values[i])
+                            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(10, dpi).to_f32(), r.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_RIGHT, p.accent, ui_label(d.locale, d.values[i]))
                         }
                     }
                 }
@@ -186,6 +203,22 @@ test "panel rows and switcher cells layout" {
     assert c1.x > c0.x && c1.x + c1.w <= w
     assert panel_height(FLYOUT_LAUNCHER, 96u32, 3u64) == 96 + 96
     assert panel_height(FLYOUT_SWITCHER, 96u32, 0u64) == 300
+    assert panel_scroll(0i32, 18u64, 8u64) == 0u64
+    assert panel_scroll(10i32, 18u64, 8u64) == 3u64
+    assert panel_scroll(17i32, 18u64, 8u64) == 10u64
+}
+
+test "panel labels localize across EN, ZH and PL" {
+    assert ui_label(LOCALE_EN, "Settings") == "Settings"
+    assert ui_label(LOCALE_ZH, "Settings") == "设置"
+    assert ui_label(LOCALE_PL, "Settings") == "Ustawienia"
+    assert ui_label(LOCALE_ZH, "on") != "on"
+    assert ui_label(LOCALE_PL, "snappy") == "szybka"
+    assert tr(LOCALE_ZH, "panel_clipboard") == "剪贴板历史"
+    assert tr(LOCALE_PL, "clip_empty") != ""
+    assert tr(LOCALE_EN, "set_language") == "Language"
+    assert tr(LOCALE_ZH, "clip_link") == "链接"
+    assert tr(LOCALE_PL, "up_update_staged") != ""
 }
 
 test "panels render lists" {

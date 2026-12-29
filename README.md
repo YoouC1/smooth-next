@@ -29,11 +29,17 @@ Milestone 3 adds: corrected 12-field DirectComposition swap chain with `WS_EX_NO
 Milestone 3b adds: Start/search launcher on the Windows key (installed apps, Steam games, calculator, quick timer,
 web/YouTube/Channel shortcuts, ranked filtering), Alt+Tab switcher with DWM thumbnails and type-to-filter, Win+V
 clipboard history with categories, pin/delete/paste and local-only opt-out, Win+Shift+S screenshot capture with
-BMP save and clipboard, and staged self-update download/SHA-256 verification. Hotkey replacement and clipboard
-history can each be disabled in `config.toml`. Known limits: the updater still needs its confirmation/apply/rollback
-flow and the settings UI is a minimal panel.
+BMP save and clipboard, and staged self-update download/SHA-256 verification.
 
-Release size at Milestone 3b: **712192 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
+Milestone 4 adds: settings panel reachable from the bar menu, tray menu and launcher, with keyboard navigation,
+scrolling and live config apply; translated panel/settings/clipboard labels for EN/ZH/PL; updater confirmation flow
+(stage only after `--check-update` or the settings row), transactional apply on next start with SHA-256 re-check,
+`--update-watch` rollback if the new build does not confirm its first frame, and a benchmark script
+(`scripts/benchmark.ps1`). Known limits: the live bar is still one window on the primary monitor; drag reordering,
+the full reference island set and DWM acrylic visuals are not Windows 11 screenshot-verified; tray menu labels are
+English only; UIA accessibility names are limited to the window title.
+
+Release size at Milestone 4: **749568 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
 
 ## Install (Windows 11, one line)
 

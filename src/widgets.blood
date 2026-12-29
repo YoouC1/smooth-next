@@ -110,6 +110,68 @@ priv fn tr_en(key: str) -> str {
         "more" => "More apps",
         "network_settings" => "Network settings",
         "no_apps" => "No apps found",
+        "panel_launcher" => "Search",
+        "panel_switcher" => "Switch windows",
+        "panel_clipboard" => "Clipboard history",
+        "panel_settings" => "Settings",
+        "clip_empty" => "Clipboard history is empty",
+        "app_sub" => "Application",
+        "steam_sub" => "Steam game",
+        "calc_sub" => "Calculator",
+        "timer_sub" => "Timer",
+        "web_sub" => "Search",
+        "settings_sub" => "Settings",
+        "set_edge" => "Position",
+        "set_all_screens" => "All monitors",
+        "set_hide" => "Auto-hide",
+        "set_reserve_space" => "Reserve work area",
+        "set_magnify" => "Magnify icons",
+        "set_theme" => "Theme",
+        "set_glass" => "Glass",
+        "set_tint" => "Tint",
+        "set_accent" => "Accent",
+        "set_style" => "Motion style",
+        "set_speed" => "Motion speed",
+        "set_language" => "Language",
+        "set_replace_taskbar" => "Replace taskbar",
+        "set_hotkeys" => "Launcher hotkeys",
+        "set_clipboard" => "Clipboard history",
+        "set_update_check" => "Auto update check",
+        "set_check_update" => "Check for updates",
+        "set_about" => "About Smooth Next",
+        "v_on" => "on",
+        "v_off" => "off",
+        "v_bottom" => "bottom",
+        "v_top" => "top",
+        "v_never" => "never",
+        "v_always" => "always",
+        "v_when_reaches" => "when reaches",
+        "v_auto" => "auto",
+        "v_dark" => "dark",
+        "v_light" => "light",
+        "v_live" => "live",
+        "v_wallpaper" => "wallpaper",
+        "v_solid" => "solid",
+        "v_springy" => "springy",
+        "v_calm" => "calm",
+        "v_relaxed" => "relaxed",
+        "v_normal" => "normal",
+        "v_snappy" => "snappy",
+        "v_en" => "English",
+        "v_zh" => "Chinese",
+        "v_pl" => "Polish",
+        "clip_all" => "All",
+        "clip_text" => "Text",
+        "clip_link" => "Link",
+        "clip_color" => "Color",
+        "clip_file" => "File",
+        "clip_image" => "Image",
+        "up_to_date" => "Up to date",
+        "up_update_available" => "Update available",
+        "up_update_staged" => "Update staged — restart to install",
+        "up_update_failed" => "Update failed",
+        "up_checking" => "Checking for updates…",
+        "about_text" => "Smooth Next 0.4.0 — native Windows 11 glass shell.",
         _ => ""
     }
 }
@@ -154,6 +216,68 @@ priv fn tr_zh(key: str) -> str {
         "more" => "更多应用",
         "network_settings" => "网络设置",
         "no_apps" => "未找到应用",
+        "panel_launcher" => "搜索",
+        "panel_switcher" => "切换窗口",
+        "panel_clipboard" => "剪贴板历史",
+        "panel_settings" => "设置",
+        "clip_empty" => "剪贴板历史为空",
+        "app_sub" => "应用",
+        "steam_sub" => "Steam 游戏",
+        "calc_sub" => "计算器",
+        "timer_sub" => "计时器",
+        "web_sub" => "搜索",
+        "settings_sub" => "设置",
+        "set_edge" => "位置",
+        "set_all_screens" => "所有显示器",
+        "set_hide" => "自动隐藏",
+        "set_reserve_space" => "保留工作区",
+        "set_magnify" => "放大图标",
+        "set_theme" => "主题",
+        "set_glass" => "玻璃",
+        "set_tint" => "色调",
+        "set_accent" => "强调色",
+        "set_style" => "动效风格",
+        "set_speed" => "动效速度",
+        "set_language" => "语言",
+        "set_replace_taskbar" => "替换任务栏",
+        "set_hotkeys" => "启动器快捷键",
+        "set_clipboard" => "剪贴板历史",
+        "set_update_check" => "自动检查更新",
+        "set_check_update" => "检查更新",
+        "set_about" => "关于 Smooth Next",
+        "v_on" => "开",
+        "v_off" => "关",
+        "v_bottom" => "底部",
+        "v_top" => "顶部",
+        "v_never" => "从不",
+        "v_always" => "总是",
+        "v_when_reaches" => "触碰时",
+        "v_auto" => "自动",
+        "v_dark" => "深色",
+        "v_light" => "浅色",
+        "v_live" => "实时",
+        "v_wallpaper" => "壁纸",
+        "v_solid" => "纯色",
+        "v_springy" => "弹性",
+        "v_calm" => "平稳",
+        "v_relaxed" => "舒缓",
+        "v_normal" => "正常",
+        "v_snappy" => "迅捷",
+        "v_en" => "英语",
+        "v_zh" => "中文",
+        "v_pl" => "波兰语",
+        "clip_all" => "全部",
+        "clip_text" => "文本",
+        "clip_link" => "链接",
+        "clip_color" => "颜色",
+        "clip_file" => "文件",
+        "clip_image" => "图像",
+        "up_to_date" => "已是最新版本",
+        "up_update_available" => "有可用更新",
+        "up_update_staged" => "更新已就绪 — 重启后安装",
+        "up_update_failed" => "更新失败",
+        "up_checking" => "正在检查更新…",
+        "about_text" => "Smooth Next 0.4.0 — 原生 Windows 11 玻璃桌面外壳。",
         _ => ""
     }
 }
@@ -198,6 +322,68 @@ priv fn tr_pl(key: str) -> str {
         "more" => "Więcej aplikacji",
         "network_settings" => "Ustawienia sieci",
         "no_apps" => "Nie znaleziono aplikacji",
+        "panel_launcher" => "Szukaj",
+        "panel_switcher" => "Przełącz okna",
+        "panel_clipboard" => "Historia schowka",
+        "panel_settings" => "Ustawienia",
+        "clip_empty" => "Historia schowka jest pusta",
+        "app_sub" => "Aplikacja",
+        "steam_sub" => "Gra Steam",
+        "calc_sub" => "Kalkulator",
+        "timer_sub" => "Minutnik",
+        "web_sub" => "Szukaj",
+        "settings_sub" => "Ustawienia",
+        "set_edge" => "Położenie",
+        "set_all_screens" => "Wszystkie monitory",
+        "set_hide" => "Automatyczne ukrywanie",
+        "set_reserve_space" => "Rezerwuj obszar roboczy",
+        "set_magnify" => "Powiększaj ikony",
+        "set_theme" => "Motyw",
+        "set_glass" => "Szkło",
+        "set_tint" => "Odcień",
+        "set_accent" => "Kolor akcentu",
+        "set_style" => "Styl ruchu",
+        "set_speed" => "Szybkość ruchu",
+        "set_language" => "Język",
+        "set_replace_taskbar" => "Zastąp pasek zadań",
+        "set_hotkeys" => "Skróty uruchamiania",
+        "set_clipboard" => "Historia schowka",
+        "set_update_check" => "Automatyczne sprawdzanie aktualizacji",
+        "set_check_update" => "Sprawdź aktualizacje",
+        "set_about" => "O programie Smooth Next",
+        "v_on" => "wł.",
+        "v_off" => "wył.",
+        "v_bottom" => "dół",
+        "v_top" => "góra",
+        "v_never" => "nigdy",
+        "v_always" => "zawsze",
+        "v_when_reaches" => "po najechaniu",
+        "v_auto" => "automatycznie",
+        "v_dark" => "ciemny",
+        "v_light" => "jasny",
+        "v_live" => "na żywo",
+        "v_wallpaper" => "tapeta",
+        "v_solid" => "płynny",
+        "v_springy" => "sprężysty",
+        "v_calm" => "spokojny",
+        "v_relaxed" => "spokojna",
+        "v_normal" => "normalna",
+        "v_snappy" => "szybka",
+        "v_en" => "angielski",
+        "v_zh" => "chiński",
+        "v_pl" => "polski",
+        "clip_all" => "Wszystko",
+        "clip_text" => "Tekst",
+        "clip_link" => "Odnośnik",
+        "clip_color" => "Kolor",
+        "clip_file" => "Plik",
+        "clip_image" => "Obraz",
+        "up_to_date" => "Brak dostępnych aktualizacji",
+        "up_update_available" => "Dostępna aktualizacja",
+        "up_update_staged" => "Aktualizacja gotowa — uruchom ponownie",
+        "up_update_failed" => "Aktualizacja nieudana",
+        "up_checking" => "Sprawdzanie aktualizacji…",
+        "about_text" => "Smooth Next 0.4.0 — natywna szklana powłoka dla Windows 11.",
         _ => ""
     }
 }
@@ -294,4 +480,45 @@ test "centered bar stays on its monitor" {
     assert wide.x == 1920 + 12 && wide.w == 2560 - 24 && wide.y == 12
     let top = centered_bar_rect(Rect { x: 0, y: 0, w: 1920, h: 1080 }, 600i32, 56i32, 12i32, Edge.Top)
     assert top.y == 12
+}
+
+/// Translate a literal UI label/value produced by the pure models.
+pub fn ui_label(locale: u8, s: str) -> str {
+    if locale == LOCALE_EN { return s.clone() }
+    let k = lower_key(s)
+    if k == "application" { return tr(locale, "app_sub") }
+    if k == "steam game" { return tr(locale, "steam_sub") }
+    if k == "calculator" { return tr(locale, "calc_sub") }
+    if k == "timer" { return tr(locale, "timer_sub") }
+    if k == "search" { return tr(locale, "web_sub") }
+    if k == "settings" { return tr(locale, "settings_sub") }
+    if k == "on" || k == "true" { return tr(locale, "v_on") }
+    if k == "off" || k == "false" { return tr(locale, "v_off") }
+    if k == "bottom" { return tr(locale, "v_bottom") }
+    if k == "top" { return tr(locale, "v_top") }
+    if k == "never" { return tr(locale, "v_never") }
+    if k == "always" { return tr(locale, "v_always") }
+    if k == "when_reaches" { return tr(locale, "v_when_reaches") }
+    if k == "auto" { return tr(locale, "v_auto") }
+    if k == "dark" { return tr(locale, "v_dark") }
+    if k == "light" { return tr(locale, "v_light") }
+    if k == "live" { return tr(locale, "v_live") }
+    if k == "wallpaper" { return tr(locale, "v_wallpaper") }
+    if k == "solid" { return tr(locale, "v_solid") }
+    if k == "springy" { return tr(locale, "v_springy") }
+    if k == "calm" { return tr(locale, "v_calm") }
+    if k == "relaxed" { return tr(locale, "v_relaxed") }
+    if k == "normal" { return tr(locale, "v_normal") }
+    if k == "snappy" { return tr(locale, "v_snappy") }
+    if k == "en" { return tr(locale, "v_en") }
+    if k == "zh" { return tr(locale, "v_zh") }
+    if k == "pl" { return tr(locale, "v_pl") }
+    if k == "all" { return tr(locale, "clip_all") }
+    if k == "text" { return tr(locale, "clip_text") }
+    if k == "link" { return tr(locale, "clip_link") }
+    if k == "color" { return tr(locale, "clip_color") }
+    if k == "file" { return tr(locale, "clip_file") }
+    if k == "image" { return tr(locale, "clip_image") }
+    if s.starts_with("set_") { return tr(locale, s) }
+    s.clone()
 }

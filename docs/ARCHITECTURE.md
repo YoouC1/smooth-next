@@ -80,7 +80,7 @@ about 25 MB RAM, 0.4-0.9% idle CPU.
 | Idle CPU | 0.4-0.9% | <= 0.2%, 0 wakeups when nothing animates | no timers while idle; event driven |
 | Animation | 60 Hz springs | 120/240 Hz, interruptible springs, frame pacing on compositor clock | frame time histogram |
 
-Milestone 3b today: 712,192 bytes (695.5 KiB), GUI subsystem, 81 passing tests, 0 lint findings. Wine GDI-fallback smoke verified the launcher, bar and CLI; real Windows 11 DWM visuals remain unverified.
+Milestone 4 today: 749,568 bytes (732.0 KiB), GUI subsystem, 83 passing tests, 0 lint findings. Wine smoke verified CLI, launcher, settings apply/scroll, updater success/checksum failure/download failure and atomic apply/rollback; real Windows 11 DWM visuals, keyboard hooks and tray menu remain unverified.
 
 ### Parity and upgrades
 
@@ -132,10 +132,18 @@ PowerShell installer, CI and release workflows.
 - Limits: real Windows 11 keyboard hooks/DWM thumbnails and the updater apply/rollback flow were not verifiable under
   Wine; settings UI/i18n are completed in Milestone 4.
 
-### Milestone 4 - settings, languages, updates, benchmarks
-- Settings UI; i18n for Chinese, English and Polish with system-language detection.
-- Self-updater: check release, verify `SHA256SUMS.txt`, stage, hand over, roll back on failure (`UpdaterOs`).
-- Real Windows 11 benchmarks against Smooth for size, startup, RAM, idle CPU and frame pacing; polish pass.
+### Milestone 4 - settings, languages, updates, benchmarks (done, with limits)
+- Settings panel from the bar menu, tray menu and launcher: keyboard navigation, scrolling, live apply and
+  persistence; all settings rows and values localized.
+- i18n for Chinese, English and Polish for panels, settings, clipboard categories, updater messages and old menus;
+  system-language detection. Tray menu labels are still English in C.
+- Self-updater: `--check-update` checks GitHub releases, downloads `smooth.exe` and `SHA256SUMS.txt`, rejects
+  missing or mismatched checksums, stages state; on next start `apply_staged_update` re-verifies, swaps with a
+  backup and spawns the new build; `--update-watch` rolls back and relaunches the old build if the new one never
+  confirms its first frame.
+- Benchmarks: `scripts/benchmark.ps1` measures binary size, CLI/try startup, idle private memory and idle CPU
+  against Smooth; frame pacing needs PresentMon. Real Windows 11 numbers were not available in this environment.
+- Limits: one bar window on the primary monitor, no drag reorder, partial island set, no UIA child-control names.
 
 ## 5. Build notes
 
