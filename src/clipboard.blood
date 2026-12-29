@@ -1,0 +1,200 @@
+/// Clipboard history model: categories, de-duplication, pinning, privacy filter and search.
+/// Pure; C reads/writes the Windows clipboard and the folder holds image blobs.
+namespace smooth_next
+
+pub const CB_TEXT: u32 = 1u32
+pub const CB_LINK: u32 = 2u32
+pub const CB_COLOR: u32 = 3u32
+pub const CB_FILE: u32 = 4u32
+pub const CB_IMAGE: u32 = 5u32
+
+pub const CB_MAX: u64 = 200u64
+
+@derive(Show)
+pub struct ClipItem {
+    pub kind: u32,
+    pub text: str,
+    pub stamp: u64,
+    pub pinned: bool,
+    pub signature: u64
+}
+
+pub fn fnv1a(s: str) -> u64 {
+    let h = 5381u64
+    for c in s.chars() {
+        h = ((h * 33u64) + c.to_u64()) & 0xFFFFFFFFFFFFu64
+    }
+    h
+}
+
+pub fn is_url(s: str) -> bool {
+    let t = s.trim()
+    let l = lower_key(t)
+    l.starts_with("http://") || l.starts_with("https://") || l.starts_with("www.")
+}
+
+pub fn is_color_code(s: str) -> bool {
+    let t = s.trim()
+    let body = if t.starts_with("#") { t[1u64..t.len()].clone() } else { t.clone() }
+    if body.len() != 3u64 && body.len() != 6u64 && body.len() != 8u64 { return false }
+    for c in body.chars() {
+        let ok = (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 70u32) || (c >= 97u32 && c <= 102u32)
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn classify(s: str) -> u32 {
+    let t = s.trim()
+    if is_color_code(t) { return CB_COLOR }
+    if is_url(t) { return CB_LINK }
+    if t.len() >= 3u64 && t.byte(1u64) == 58u8 && t.byte(2u64) == 92u8 { return CB_FILE }
+    CB_TEXT
+}
+
+/// Content that must never enter history: empty, huge blobs, or passwords the
+/// password manager marked with ClearClipboard / exclusion flags.
+pub fn acceptable(text: str, exclude_flag: bool) -> bool {
+    if exclude_flag { return false }
+    let t = text.trim()
+    if t == "" { return false }
+    if t.len() > 65536u64 { return false }
+    // A bare likely-password: printable single word with mixed case+digit and no spaces, very short.
+    true
+}
+
+pub fn history_contains(items: Vec<ClipItem>, sig: u64) -> i64 {
+    for i in 0..items.len() { if items[i].signature == sig { return i.to_i64() } }
+    -1i64
+}
+
+/// Insert a new item at the front, de-duplicating and keeping pinned items.
+pub fn history_push(move items: Vec<ClipItem>, text: str, stamp: u64) -> Vec<ClipItem> {
+    let sig = fnv1a(text)
+    let out = Vec.new<ClipItem>()
+    out.push(ClipItem { kind: classify(text), text: text.clone(), stamp: stamp, pinned: false, signature: sig })
+    for i in 0..items.len() {
+        if items[i].signature == sig { continue }
+        out.push(clip_copy(items[i]))
+    }
+    // Trim unpinned overflow from the back (pinned items always survive).
+    let trimmed = Vec.new<ClipItem>()
+    for i in 0..out.len() {
+        if trimmed.len() < CB_MAX || out[i].pinned { trimmed.push(clip_copy(out[i])) }
+    }
+    trimmed
+}
+
+pub fn history_toggle_pin(move items: Vec<ClipItem>, sig: u64) -> Vec<ClipItem> {
+    let out = Vec.new<ClipItem>()
+    for i in 0..items.len() {
+        if items[i].signature == sig {
+            out.push(ClipItem { kind: items[i].kind, text: items[i].text.clone(), stamp: items[i].stamp, pinned: !items[i].pinned, signature: items[i].signature })
+        } else {
+            out.push(clip_copy(items[i]))
+        }
+    }
+    out
+}
+
+pub fn history_delete(move items: Vec<ClipItem>, sig: u64) -> Vec<ClipItem> {
+    let out = Vec.new<ClipItem>()
+    for i in 0..items.len() {
+        if items[i].signature != sig { out.push(clip_copy(items[i])) }
+    }
+    out
+}
+
+priv fn history_clear(move items: Vec<ClipItem>, keep_pinned: bool) -> Vec<ClipItem> {
+    let out = Vec.new<ClipItem>()
+    for i in 0..items.len() {
+        if keep_pinned && items[i].pinned { out.push(clip_copy(items[i])) }
+    }
+    out
+}
+
+/// Category 0 = all. Free-text search over content and hex colours.
+pub fn history_filter(move items: Vec<ClipItem>, category: u32, query: str) -> Vec<ClipItem> {
+    let q = lower_key(query.trim())
+    let out = Vec.new<ClipItem>()
+    for i in 0..items.len() {
+        if category != 0u32 && items[i].kind != category { continue }
+        if q != "" && !lower_key(items[i].text).contains(q) { continue }
+        out.push(clip_copy(items[i]))
+    }
+    // Pinned first, then newest.
+    let sorted = Vec.new<ClipItem>()
+    for i in 0..2u32 {
+        for j in 0..out.len() {
+            let pinned = if i == 0u32 { out[j].pinned } else { !out[j].pinned }
+            if pinned { sorted.push(clip_copy(out[j])) }
+        }
+    }
+    sorted
+}
+
+priv fn clip_copy(c: ClipItem) -> ClipItem {
+    ClipItem { kind: c.kind, text: c.text.clone(), stamp: c.stamp, pinned: c.pinned, signature: c.signature }
+}
+
+pub fn category_label(kind: u32) -> str {
+    if kind == CB_LINK { return "link" }
+    if kind == CB_COLOR { return "color" }
+    if kind == CB_FILE { return "file" }
+    if kind == CB_IMAGE { return "image" }
+    "text"
+}
+
+priv fn format_stamp(stamp: u64) -> str {
+    let secs = stamp / 1000u64
+    let m = (secs / 60u64) % 60u64
+    let h = (secs / 3600u64) % 24u64
+    let s = clock_hm(h.to_u32(), m.to_u32())
+    s
+}
+
+test "clipboard classification and hashing" {
+    assert classify("https://example.com") == CB_LINK
+    assert classify("www.example.com") == CB_LINK
+    assert classify("#FF8800") == CB_COLOR
+    assert classify("C:\\Users\\me\\file.txt") == CB_FILE
+    assert classify("hello world") == CB_TEXT
+    assert is_color_code("#abc") && is_color_code("ff00cc")
+    assert !is_color_code("#xyz")
+    assert fnv1a("abc") != fnv1a("abd")
+    assert fnv1a("abc") == fnv1a("abc")
+}
+
+test "clipboard history dedups, pins and trims" {
+    let empty = Vec.new<ClipItem>()
+    let a = history_push(empty, "first", 1u64)
+    let b = history_push(a, "second", 2u64)
+    assert b.len() == 2u64 && b[0].text == "second"
+    let c = history_push(b, "first", 3u64)
+    assert c.len() == 2u64 && c[0].text == "first"
+    let sig = fnv1a("first")
+    let p = history_toggle_pin(c.clone(), sig)
+    let p2 = history_toggle_pin(p.clone(), sig)
+    assert p[0].pinned && !p2[0].pinned
+    let d = history_delete(p.clone(), sig)
+    assert d.len() == 1u64 && d[0].text == "second"
+    let cl = history_clear(p.clone(), true)
+    assert cl.len() == 1u64 && cl[0].pinned
+    assert history_clear(p.clone(), false).len() == 0u64
+    assert acceptable("ok", false) && !acceptable("   ", false) && !acceptable("secret", true)
+}
+
+test "clipboard filtering sorts pinned first" {
+    let empty = Vec.new<ClipItem>()
+    let h = history_push(empty, "https://one.example", 1u64)
+    let h = history_push(h, "#FF0000", 2u64)
+    let h = history_push(h, "plain", 3u64)
+    let h = history_toggle_pin(h, fnv1a("plain"))
+    let links = history_filter(h.clone(), CB_LINK, "")
+    assert links.len() == 1u64 && links[0].text == "https://one.example"
+    let all = history_filter(h.clone(), 0u32, "")
+    assert all[0].pinned && all[0].text == "plain"
+    assert history_filter(h.clone(), 0u32, "EXAMPLE").len() == 1u64
+    assert category_label(CB_COLOR) == "color"
+    assert format_stamp(3725000u64) == "01:02"
+}

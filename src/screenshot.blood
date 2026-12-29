@@ -1,0 +1,109 @@
+/// Screenshot selection, annotation strokes and file naming. Pure; C captures pixels.
+namespace smooth_next
+
+@derive(Copy)
+pub struct ShotStroke {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+    pub color: u32,
+    pub width: i32
+}
+
+@derive(Copy, Show)
+pub struct ShotRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32
+}
+
+priv fn shot_rect_from_points(xa: i32, ya: i32, xb: i32, yb: i32) -> ShotRect {
+    let x = if xa < xb { xa } else { xb }
+    let y = if ya < yb { ya } else { yb }
+    let w = if xa < xb { xb - xa } else { xa - xb }
+    let h = if ya < yb { yb - ya } else { ya - yb }
+    ShotRect { x: x, y: y, w: w, h: h }
+}
+
+priv fn shot_clamp(r: ShotRect, mon: Rect) -> ShotRect {
+    let x0 = if r.x < mon.x { mon.x } else { r.x }
+    let y0 = if r.y < mon.y { mon.y } else { r.y }
+    let x1 = if r.x + r.w > mon.x + mon.w { mon.x + mon.w } else { r.x + r.w }
+    let y1 = if r.y + r.h > mon.y + mon.h { mon.y + mon.h } else { r.y + r.h }
+    let w = if x1 - x0 < 1 { 1 } else { x1 - x0 }
+    let h = if y1 - y0 < 1 { 1 } else { y1 - y0 }
+    ShotRect { x: x0, y: y0, w: w, h: h }
+}
+
+pub const SHOT_FULL: u32 = 1u32
+pub const SHOT_WINDOW: u32 = 2u32
+pub const SHOT_REGION: u32 = 3u32
+
+/// Region in screen coordinates for a full-screen, window or drag selection.
+priv fn shot_region(mode: u32, mon: Rect, win: Rect, drag: ShotRect) -> ShotRect {
+    if mode == SHOT_FULL { return ShotRect { x: mon.x, y: mon.y, w: mon.w, h: mon.h } }
+    if mode == SHOT_WINDOW {
+        if win.w <= 0 || win.h <= 0 { return ShotRect { x: mon.x, y: mon.y, w: mon.w, h: mon.h } }
+        return shot_clamp(ShotRect { x: win.x, y: win.y, w: win.w, h: win.h }, mon)
+    }
+    shot_clamp(drag, mon)
+}
+
+pub fn shot_file_name(stamp_ms: u64) -> str {
+    let secs = stamp_ms / 1000u64
+    let s = "SmoothNext-"
+    s.push(std.text.show(secs))
+    s.push(".bmp")
+    s
+}
+
+priv fn strokes_add(strokes: Vec<ShotStroke>, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) -> Vec<ShotStroke> {
+    let out = Vec.new<ShotStroke>()
+    for i in 0..strokes.len() { out.push(strokes[i]) }
+    out.push(ShotStroke { x0: x0, y0: y0, x1: x1, y1: y1, color: color, width: 3i32 })
+    out
+}
+
+priv fn strokes_undo(strokes: Vec<ShotStroke>) -> Vec<ShotStroke> {
+    let out = Vec.new<ShotStroke>()
+    if strokes.len() == 0u64 { return out }
+    for i in 0..strokes.len() - 1u64 { out.push(strokes[i]) }
+    out
+}
+
+/// Bounds that must be repainted when a new stroke is added.
+priv fn stroke_dirty(s: ShotStroke, bound: ShotRect) -> ShotRect {
+    let x0 = if s.x0 < s.x1 { s.x0 } else { s.x1 }
+    let y0 = if s.y0 < s.y1 { s.y0 } else { s.y1 }
+    let x1 = if s.x0 > s.x1 { s.x0 } else { s.x1 }
+    let y1 = if s.y0 > s.y1 { s.y0 } else { s.y1 }
+    let r = ShotRect { x: x0 - s.width, y: y0 - s.width, w: x1 - x0 + 2 * s.width, h: y1 - y0 + 2 * s.width }
+    shot_clamp(r, Rect { x: bound.x, y: bound.y, w: bound.w, h: bound.h })
+}
+
+test "screenshot rects clamp and normalise" {
+    let mon = Rect { x: 0, y: 0, w: 1920, h: 1080 }
+    let r = shot_rect_from_points(300i32, 400i32, 100i32, 50i32)
+    assert r.x == 100i32 && r.y == 50i32 && r.w == 200i32 && r.h == 350i32
+    let c = shot_clamp(ShotRect { x: -50i32, y: 900i32, w: 300i32, h: 300i32 }, mon)
+    assert c.x == 0i32 && c.w == 250i32 && c.h == 180i32
+    let full = shot_region(SHOT_FULL, mon, Rect { x: 0, y: 0, w: 0, h: 0 }, ShotRect { x: 0, y: 0, w: 0, h: 0 })
+    assert full.w == 1920i32 && full.h == 1080i32
+    let win = shot_region(SHOT_WINDOW, mon, Rect { x: 100, y: 100, w: 800, h: 600 }, ShotRect { x: 0, y: 0, w: 0, h: 0 })
+    assert win.w == 800i32
+    let drag = shot_region(SHOT_REGION, mon, Rect { x: 0, y: 0, w: 0, h: 0 }, ShotRect { x: 10, y: 10, w: 0, h: 0 })
+    assert drag.w == 1i32 && drag.h == 1i32
+    assert shot_file_name(5000u64) == "SmoothNext-5.bmp"
+}
+
+test "annotation strokes undo and dirt" {
+    let s0 = Vec.new<ShotStroke>()
+    let s1 = strokes_add(s0, 10i32, 10i32, 40i32, 40i32, 0xFF0000u32)
+    assert s1.len() == 1u64
+    let d = stroke_dirty(s1[0], ShotRect { x: 0, y: 0, w: 100, h: 100 })
+    assert d.x == 7i32 && d.w == 36i32
+    assert strokes_undo(s1).len() == 0u64
+    assert strokes_undo(Vec.new<ShotStroke>()).len() == 0u64
+}

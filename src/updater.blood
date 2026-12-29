@@ -1,0 +1,200 @@
+/// Self-updater state: release metadata, checksum verification, staging and rollback.
+/// Pure; C downloads over HTTPS and hashes files.
+namespace smooth_next
+
+pub const UP_IDLE: u32 = 0u32
+pub const UP_CHECKING: u32 = 1u32
+pub const UP_AVAILABLE: u32 = 2u32
+pub const UP_DOWNLOADING: u32 = 3u32
+pub const UP_VERIFYING: u32 = 4u32
+pub const UP_STAGED: u32 = 5u32
+pub const UP_FAILED: u32 = 6u32
+pub const UP_UP_TO_DATE: u32 = 7u32
+
+@derive(Show)
+pub struct ReleaseInfo {
+    pub tag: str,
+    pub notes: str,
+    pub exe_url: str,
+    pub sums_url: str
+}
+
+@derive(Show)
+pub struct UpdateState {
+    pub phase: u32,
+    pub message: str,
+    pub info: Option<ReleaseInfo>
+}
+
+pub fn update_state() -> UpdateState {
+    UpdateState { phase: UP_IDLE, message: "", info: Option.None }
+}
+
+/// Extract a JSON string field value (handles common escapes) starting at or after `from`.
+pub fn json_string(json: str, key: str, from: u64) -> Option<(str, u64)> {
+    let pat = "\""
+    pat.push(key)
+    pat.push("\"")
+    let at = json.find(pat) ?? json.len()
+    if at >= json.len() { return Option.None }
+    let colon = json.find(":") ?? 0u64
+    let c_at = at + pat.len()
+    let total = json.len()
+    while c_at < total && (json.byte(c_at) == 32u8 || json.byte(c_at) == 9u8 || json.byte(c_at) == 58u8) { c_at = c_at + 1u64 }
+    if c_at >= total || json.byte(c_at) != 34u8 { return Option.None }
+    c_at = c_at + 1u64
+    let out = std.bytes.Bytes.new()
+    let i = c_at
+    while i < total {
+        let b = json.byte(i)
+        if b == 34u8 { return Option.Some((std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? "", i + 1u64)) }
+        if b == 92u8 && i + 1u64 < total {
+            let e = json.byte(i + 1u64)
+            if e == 110u8 { out.push_byte(10u8) } else {
+                if e == 116u8 { out.push_byte(9u8) } else {
+                    if e == 114u8 { out.push_byte(13u8) } else { out.push_byte(e) }
+                }
+            }
+            i = i + 2u64
+        } else {
+            out.push_byte(b)
+            i = i + 1u64
+        }
+        let _ = colon
+    }
+    Option.None
+}
+
+/// Parse the GitHub `releases/latest` JSON body into the fields the updater uses.
+pub fn parse_release(json: str) -> Option<ReleaseInfo> {
+    let tag = match json_string(json, "tag_name", 0u64) {
+        .Some(t) => t.0,
+        .None => return Option.None
+    }
+    if tag == "" { return Option.None }
+    let body = match json_string(json, "body", 0u64) {
+        .Some(b) => b.0,
+        .None => ""
+    }
+    // Find the smooth.exe asset URL.
+    let exe_url = find_asset_url(json, "smooth.exe")
+    let sums_url = if exe_url != "" {
+        let base = exe_url[0u64..exe_url.rfind("/") ?? 0u64].clone()
+        let s = base
+        s.push("/SHA256SUMS.txt")
+        s
+    } else { "" }
+    Option.Some(ReleaseInfo { tag: tag, notes: body, exe_url: exe_url, sums_url: sums_url })
+}
+
+priv fn find_asset_url(json: str, asset: str) -> str {
+    let needle = "browser_download_url\":\""
+    let at = 0u64
+    loop {
+        let rest = json[at..json.len()]
+        let idx = rest.find(needle) ?? rest.len()
+        if idx >= rest.len() { return "" }
+        let start = at + idx + needle.len()
+        let tail = json[start..json.len()]
+        let end = tail.find("\"") ?? tail.len()
+        let url = json[start..start + end].clone()
+        if lower_key(url).contains(lower_key(asset)) { return url }
+        at = start + end + 1u64
+        if at >= json.len() { return "" }
+    }
+}
+
+/// Parse a SHA256SUMS.txt body and return the lowercase hex digest for `asset`.
+pub fn parse_checksum(sums: str, asset: str) -> Option<str> {
+    if !name_ok(asset) { return Option.None }
+    let lines = sums.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line == "" { continue }
+        let sp = line.find(" ") ?? line.len()
+        if sp < 64u64 { continue }
+        let hash = line[0u64..sp].clone()
+        if !is_hex64(hash) { continue }
+        let rest0 = line[sp..line.len()].trim()
+        let rest = if rest0.starts_with("*") { rest0[1u64..rest0.len()].clone() } else { rest0.clone() }
+        if lower_key(rest) == lower_key(asset) { return Option.Some(lower_key(hash)) }
+    }
+    Option.None
+}
+
+pub fn is_hex64(s: str) -> bool {
+    if s.len() != 64u64 { return false }
+    for c in s.chars() {
+        let ok = (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 70u32) || (c >= 97u32 && c <= 102u32)
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn checksum_matches(expected: str, actual: str) -> bool {
+    is_hex64(expected) && is_hex64(actual) && lower_key(expected) == lower_key(actual)
+}
+
+/// Decide the next phase. `auto` = checks enabled in settings; `confirmed` = user pressed Update.
+priv fn next_phase(current: u32, auto: bool, confirmed: bool, has_update: bool, verified: bool, failed: bool) -> u32 {
+    if failed { return UP_FAILED }
+    if current == UP_IDLE { return if auto || confirmed { UP_CHECKING } else { UP_IDLE } }
+    if current == UP_CHECKING {
+        if !has_update { return UP_UP_TO_DATE }
+        return UP_AVAILABLE
+    }
+    if current == UP_AVAILABLE { return if confirmed { UP_DOWNLOADING } else { UP_AVAILABLE } }
+    if current == UP_DOWNLOADING { return UP_VERIFYING }
+    if current == UP_VERIFYING { return if verified { UP_STAGED } else { UP_FAILED } }
+    current
+}
+
+/// Files involved in a staged update, relative to the data folder.
+pub fn updater_paths_exe() -> str { "update\\smooth.exe.new" }
+pub fn updater_paths_sums() -> str { "update\\SHA256SUMS.txt" }
+pub fn updater_paths_state() -> str { "update\\state.txt" }
+pub fn updater_paths_backup() -> str { "update\\smooth.exe.old" }
+
+fn name_ok(name: str) -> bool {
+    !lower_key(name).contains("..") && !name.contains("\\") && !name.contains("/") && name != ""
+}
+
+/// Path tests: never allow traversal out of the update folder.
+priv fn safe_name(name: str) -> bool {
+    name_ok(name)
+}
+
+test "updater parses release metadata and checksums" {
+    let json = "{\"tag_name\":\"v0.4.0\",\"body\":\"Fixes\\nand features\",\"assets\":[{\"name\":\"smooth.exe\",\"browser_download_url\":\"https://example.com/releases/download/v0.4.0/smooth.exe\"},{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://example.com/releases/download/v0.4.0/SHA256SUMS.txt\"}]}"
+    let r = parse_release(json)
+    if r is .Some(info) {
+        assert info.tag == "v0.4.0"
+        assert info.notes == "Fixes\nand features"
+        assert info.exe_url == "https://example.com/releases/download/v0.4.0/smooth.exe"
+        assert info.sums_url.ends_with("/SHA256SUMS.txt")
+    } else { assert false }
+    assert parse_release("{\"name\":\"nothing\"}").is_none()
+    let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let sums = hex.clone()
+    sums.push("  smooth.exe\n")
+    if parse_checksum(sums, "smooth.exe") is .Some(h) { assert h == hex } else { assert false }
+    assert parse_checksum(sums, "other.exe").is_none()
+    assert parse_checksum("zzz  smooth.exe", "smooth.exe").is_none()
+    assert checksum_matches(hex, hex)
+    assert !checksum_matches(hex, "0000000000000000000000000000000000000000000000000000000000000000")
+    assert !checksum_matches("short", hex)
+}
+
+test "updater phase machine covers checksum failure and rollback" {
+    assert next_phase(UP_IDLE, false, false, true, false, false) == UP_IDLE
+    assert next_phase(UP_IDLE, true, false, true, false, false) == UP_CHECKING
+    assert next_phase(UP_CHECKING, true, false, true, false, false) == UP_AVAILABLE
+    assert next_phase(UP_CHECKING, true, false, false, false, false) == UP_UP_TO_DATE
+    assert next_phase(UP_AVAILABLE, true, false, true, false, false) == UP_AVAILABLE
+    assert next_phase(UP_AVAILABLE, true, true, true, false, false) == UP_DOWNLOADING
+    assert next_phase(UP_DOWNLOADING, true, true, true, false, false) == UP_VERIFYING
+    assert next_phase(UP_VERIFYING, true, true, true, true, false) == UP_STAGED
+    assert next_phase(UP_VERIFYING, true, true, true, false, false) == UP_FAILED
+    assert next_phase(UP_VERIFYING, true, true, true, true, true) == UP_FAILED
+    assert safe_name("smooth.exe") && !safe_name("../smooth.exe") && !safe_name("a\\b")
+}

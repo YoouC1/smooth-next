@@ -8,6 +8,10 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+extern void *memcpy(void *, const void *, unsigned long long);
+extern void *memset(void *, int, unsigned long long);
+extern char *strstr(const char *, const char *);
+extern char *strchr(const char *, int);
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t i32;
 typedef int64_t i64; typedef uint64_t u64; typedef uintptr_t usize;
@@ -18,6 +22,16 @@ typedef const u16 *LPCWSTR; typedef u16 *LPWSTR; typedef const char *LPCSTR;
 #define WINAPI __stdcall
 
 typedef struct { i32 left, top, right, bottom; } RECT;
+
+typedef struct { void *hwnd; u32 message; u64 wParam; i64 lParam; u32 time; i32 x, y; u32 priv; } MSG;
+extern void *WINAPI CreateWindowExW(u32, LPCWSTR, LPCWSTR, u32, i32, i32, i32, i32, HANDLE, HANDLE, HINSTANCE, void *);
+extern i32 WINAPI GetMessageW(MSG *, HANDLE, u32, u32);
+extern i32 WINAPI TranslateMessage(const MSG *);
+extern i64 WINAPI DispatchMessageW(const MSG *);
+extern i32 WINAPI DestroyWindow(HANDLE);
+extern i32 WINAPI DeleteDC(HDC);
+extern i32 WINAPI ReleaseDC(HANDLE, HDC);
+
 typedef struct { i32 x, y; } POINT;
 typedef struct { u32 Data1; u16 Data2; u16 Data3; u8 Data4[8]; } GUID;
 
@@ -160,6 +174,10 @@ extern i32 WINAPI UnhookWinEvent(HANDLE);
 extern u64 WINAPI SetTimer(HANDLE, u64, u32, u64);
 extern i32 WINAPI KillTimer(HANDLE, u64);
 extern i32 WINAPI ShowWindowAsync(HANDLE, i32);
+extern HANDLE WINAPI LoadCursorW(HANDLE, LPCWSTR);
+extern u16 WINAPI RegisterClassExW(const void *);
+extern i64 WINAPI DefWindowProcW(HANDLE, u32, u64, i64);
+extern void WINAPI PostQuitMessage(i32);
 extern i32 WINAPI SelectClipRgn(HDC, HANDLE);
 extern i32 WINAPI IsWindow(HANDLE);
 extern void *WINAPI FindFirstFileW(const u16 *, void *);
@@ -1561,3 +1579,570 @@ int sn_image_running(const u16 *path) { return sn_image_procs(path, 0); }
 
 /* Terminate every other process running `path` (bar, --guard and --watch helpers). */
 int sn_stop_image(const u16 *path) { return sn_image_procs(path, 1); }
+
+/* ================================================================ M3b/M4 plumbing */
+extern i32 WINAPI SetWindowsHookExW(i32, void *, HMODULE, u32);
+extern i32 WINAPI CallNextHookEx(HANDLE, i32, u64, i64);
+extern i32 WINAPI UnhookWindowsHookEx(HANDLE);
+extern HANDLE WINAPI SetClipboardData(u32, HANDLE);
+extern HANDLE WINAPI GetClipboardData(u32);
+extern i32 WINAPI OpenClipboard(HANDLE);
+extern i32 WINAPI CloseClipboard(void);
+extern i32 WINAPI EmptyClipboard(void);
+extern i32 WINAPI IsClipboardFormatAvailable(u32);
+extern HANDLE WINAPI GlobalAlloc(u32, usize);
+extern void *WINAPI GlobalLock(HANDLE);
+extern i32 WINAPI GlobalUnlock(HANDLE);
+extern HANDLE WINAPI GlobalFree(HANDLE);
+extern u32 WINAPI RegisterClipboardFormatW(LPCWSTR);
+extern i32 WINAPI AddClipboardFormatListener(HANDLE);
+extern i32 WINAPI RemoveClipboardFormatListener(HANDLE);
+extern u32 WINAPI DragQueryFileW(HANDLE, u32, u16 *, u32);
+extern i32 WINAPI GetWindowRect(HANDLE, RECT *);
+extern i32 WINAPI SetForegroundWindow(HANDLE);
+extern HANDLE WINAPI SetFocus(HANDLE);
+extern HANDLE WINAPI SetCapture(HANDLE);
+extern i32 WINAPI ReleaseCapture(void);
+extern u32 WINAPI GetMessagePos(void);
+extern HANDLE WINAPI CreateCompatibleDC(HDC);
+extern HANDLE WINAPI CreateCompatibleBitmap(HDC, i32, i32);
+extern HANDLE WINAPI SelectObject(HDC, HANDLE);
+extern i32 WINAPI BitBlt(HDC, i32, i32, i32, i32, HDC, i32, i32, u32);
+extern HDC WINAPI GetDC(HANDLE);
+extern i32 WINAPI ReleaseDC(HANDLE, HDC);
+extern i32 WINAPI GetDIBits(HDC, HANDLE, u32, u32, void *, void *, u32);
+extern HANDLE WINAPI CreateDIBSection(HDC, const void *, u32, void **, HANDLE, u32);
+extern i32 WINAPI GetSystemMetrics(i32);
+extern i32 WINAPI InvalidateRect(HANDLE, const RECT *, i32);
+extern i32 WINAPI FillRect(HDC, const RECT *, HANDLE);
+typedef void * (WINAPI *InternetOpenW_t)(LPCWSTR, u32, LPCWSTR, LPCWSTR, u32);
+typedef void * (WINAPI *InternetOpenUrlW_t)(void *, LPCWSTR, LPCWSTR, u32, u32, usize);
+typedef i32 (WINAPI *InternetReadFile_t)(void *, void *, u32, u32 *);
+typedef i32 (WINAPI *InternetCloseHandle_t)(void *);
+typedef i32 (WINAPI *CryptAcquireContextW_t)(usize *, LPCWSTR, LPCWSTR, u32, u32);
+typedef i32 (WINAPI *CryptCreateHash_t)(usize, u32, usize, u32, usize *);
+typedef i32 (WINAPI *CryptHashData_t)(usize, const u8 *, u32, u32);
+typedef i32 (WINAPI *CryptGetHashParam_t)(usize, u32, u8 *, u32 *, u32);
+typedef i32 (WINAPI *CryptDestroyHash_t)(usize);
+typedef i32 (WINAPI *CryptReleaseContext_t)(usize, u32);
+extern HANDLE WINAPI CreateFileW(LPCWSTR, u32, u32, void *, u32, u32, HANDLE);
+extern i32 WINAPI WriteFile(HANDLE, const void *, u32, u32 *, void *);
+extern i32 WINAPI CloseHandle(HANDLE);
+extern u32 WINAPI MoveFileExW(LPCWSTR, LPCWSTR, u32);
+extern i32 WINAPI SHQueryUserNotificationState(u32 *);
+extern i64 WINAPI DwmRegisterThumbnail(HANDLE, HANDLE);
+extern i32 WINAPI DwmUnregisterThumbnail(i64);
+extern i32 WINAPI DwmUpdateThumbnailProperties(i64, const void *);
+extern u32 WINAPI MapVirtualKeyW(u32, u32);
+
+void sn_activate(HWND hwnd) {
+    ShowWindow(hwnd, 9);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+}
+
+/* ---- keyboard hook: Win (launcher), Alt+Tab (switcher), Win+V, Win+Shift+S ---- */
+static HANDLE key_hook = NULL;
+static int key_hook_on = 0;
+static int tab_swallow = 0;
+static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
+    if (code >= 0 && lparam) {
+        struct { u32 vk, scan, flags, time; usize extra; } *k = (void *)lparam;
+        u32 vk = k->vk;
+        int down = (wparam == 0x100 || wparam == 0x104);
+        int up = (wparam == 0x101 || wparam == 0x105);
+        int win = (GetAsyncKeyState(0x5B) & 0x8000) != 0 || (GetAsyncKeyState(0x5C) & 0x8000) != 0;
+        int alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
+        int shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
+        if (vk == 0x5B || vk == 0x5C) {
+            if (down && !(k->flags & 0x80)) sn_event_push(0x9101, 0, 0, 0);
+            return 1;
+        }
+        if (vk == 0x09 && alt) {
+            if (down) { sn_event_push(0x9102, shift ? 1 : 0, 0, 0); tab_swallow = 1; return 1; }
+            if (up && tab_swallow) { tab_swallow = 0; sn_event_push(0x9102, 2, 0, 0); return 1; }
+        }
+        if (vk == 0x56 && win && down) { sn_event_push(0x9103, 0, 0, 0); return 1; }
+        if (vk == 0x53 && win && shift && down) { sn_event_push(0x9104, 0, 0, 0); return 1; }
+    }
+    return CallNextHookEx(key_hook, code, wparam, lparam);
+}
+int sn_hook_keys(int enable) {
+    if (enable && !key_hook) {
+        key_hook = (HANDLE)(usize)SetWindowsHookExW(13, (void *)key_proc, (HMODULE)(usize)GetModuleHandleW(NULL), 0);
+    } else if (!enable && key_hook) {
+        UnhookWindowsHookEx(key_hook); key_hook = NULL;
+    }
+    key_hook_on = key_hook ? 1 : 0;
+    return key_hook_on;
+}
+int sn_hook_active(void) { return key_hook_on; }
+int sn_key_down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0; }
+
+/* ---- clipboard ---- */
+int sn_clipboard_listen(HWND hwnd, int enable) {
+    return enable ? AddClipboardFormatListener(hwnd) : RemoveClipboardFormatListener(hwnd);
+}
+static int clip_excluded(void) {
+    u32 ex = RegisterClipboardFormatW((const u16 *)u"ExcludeClipboardContentFromMonitorProcessing");
+    if (ex && IsClipboardFormatAvailable(ex)) return 1;
+    u32 can = RegisterClipboardFormatW((const u16 *)u"CanIncludeInClipboardHistory");
+    if (can && IsClipboardFormatAvailable(can)) {
+        HANDLE h = GetClipboardData(can);
+        if (h) {
+            void *p = GlobalLock(h);
+            if (p) {
+                u32 v = *(u32 *)p;
+                GlobalUnlock(h);
+                if (v == 0) return 1;
+            }
+        }
+    }
+    return 0;
+}
+u64 sn_clipboard_read_text(u16 *buf, usize cap) {
+    if (cap == 0) return 0;
+    buf[0] = 0;
+    if (!OpenClipboard(NULL)) return 0;
+    u64 n = 0;
+    if (!clip_excluded() && IsClipboardFormatAvailable(13)) {
+        HANDLE h = GetClipboardData(13);
+        if (h) {
+            const u16 *p = (const u16 *)GlobalLock(h);
+            if (p) {
+                usize k = 0;
+                while (p[k] && k + 1 < cap) { buf[k] = p[k]; k++; }
+                buf[k] = 0; n = (u64)k;
+                GlobalUnlock(h);
+            }
+        }
+    }
+    CloseClipboard();
+    return n;
+}
+int sn_clipboard_write_text(const u16 *text) {
+    usize n = 0; while (text[n]) n++;
+    u32 bytes = (u32)((n + 1) * 2);
+    if (!OpenClipboard(NULL)) return 0;
+    EmptyClipboard();
+    HANDLE h = GlobalAlloc(0x0002, bytes);
+    int ok = 0;
+    if (h) {
+        void *p = GlobalLock(h);
+        if (p) { memcpy(p, text, bytes); GlobalUnlock(h); ok = SetClipboardData(13, h) ? 1 : 0; }
+        if (!ok) GlobalFree(h);
+    }
+    CloseClipboard();
+    return ok;
+}
+u64 sn_clipboard_read_files(u16 *buf, usize cap) {
+    if (cap == 0) return 0;
+    buf[0] = 0;
+    if (!OpenClipboard(NULL)) return 0;
+    u64 used = 0;
+    if (IsClipboardFormatAvailable(15)) {
+        HANDLE h = GetClipboardData(15);
+        if (h) {
+            u32 cnt = DragQueryFileW(h, 0xFFFFFFFFu, NULL, 0);
+            for (u32 i = 0; i < cnt && used + 4 < cap; i++) {
+                u16 tmp[520];
+                DragQueryFileW(h, i, tmp, 519);
+                if (i > 0) buf[used++] = 10;
+                for (int k = 0; tmp[k] && used + 1 < cap; k++) buf[used++] = tmp[k];
+            }
+            buf[used] = 0;
+        }
+    }
+    CloseClipboard();
+    return used;
+}
+int sn_clipboard_write_files(const u16 *list) {
+    // Build DROPFILES + double-NUL-terminated wide path list.
+    u16 paths[2048]; usize n = 0;
+    for (int i = 0; list[i] && n + 4 < 2040; i++) { paths[n++] = list[i] == 10 ? 0 : list[i]; }
+    paths[n++] = 0; paths[n++] = 0;
+    u32 bytes = (u32)(20 + n * 2);
+    HANDLE h = GlobalAlloc(0x0042, bytes); /* GMEM_MOVEABLE | GMEM_ZEROINIT */
+    if (!h) return 0;
+    u8 *p = (u8 *)GlobalLock(h);
+    if (!p) return 0;
+    u32 *df = (u32 *)p;
+    df[0] = 20; df[1] = 0; df[2] = 0; df[3] = 0; df[4] = 1; /* pFiles, pt, fNC, fWide */
+    memcpy(p + 20, paths, n * 2);
+    GlobalUnlock(h);
+    if (!OpenClipboard(NULL)) return 0;
+    EmptyClipboard();
+    int ok = SetClipboardData(15, h) ? 1 : 0;
+    CloseClipboard();
+    if (!ok) GlobalFree(h);
+    return ok;
+}
+int sn_clipboard_has_image(void) {
+    if (!OpenClipboard(NULL)) return 0;
+    int ok = (IsClipboardFormatAvailable(8) || IsClipboardFormatAvailable(17)) ? 1 : 0;
+    CloseClipboard();
+    return ok;
+}
+int sn_clipboard_save_image(const u16 *path) {
+    if (!OpenClipboard(NULL)) return 0;
+    int ok = 0;
+    if (IsClipboardFormatAvailable(8)) {
+        HANDLE h = GetClipboardData(8);
+        if (h) {
+            const u8 *dib = (const u8 *)GlobalLock(h);
+            if (dib) {
+                const u8 *p = dib;
+                u32 hdr = *(const u32 *)p;
+                u32 bpp = *(const u16 *)(p + 14);
+                u32 clr = *(const u32 *)(p + 32);
+                u32 off = 14 + hdr + clr * 4;
+                u32 total = 0;
+                if (hdr == 40) total = off + *(const u32 *)(p + 20);
+                else total = off + *(const u32 *)(p + 20);
+                u8 fh[14] = { 'B','M', 0,0,0,0, 0,0,0,0, 54,0,0,0 };
+                u32 fsize = 14 + total;
+                fh[2] = (u8)(fsize & 255); fh[3] = (u8)((fsize >> 8) & 255); fh[4] = (u8)((fsize >> 16) & 255); fh[5] = (u8)((fsize >> 24) & 255);
+                u8 fixed[40];
+                memset(fixed, 0, 40);
+                memcpy(fixed, dib, hdr > 40 ? 40 : hdr);
+                *(u32 *)(fixed + 0) = 40;
+                u32 dataoff = 14 + 40 + clr * 4;
+                *(u32 *)(fixed + 10) = dataoff;
+                HANDLE f = CreateFileW(path, 0x40000000, 0, NULL, 2, 0x80, NULL);
+                if (f && f != (HANDLE)(i64)-1) {
+                    u32 w = 0;
+                    WriteFile(f, fh, 14, &w, NULL);
+                    WriteFile(f, fixed, 40, &w, NULL);
+                    if (clr > 0) WriteFile(f, p + 40, clr * 4, &w, NULL);
+                    const u8 *bits = p + hdr + clr * 4;
+                    u32 bitlen = total - off;
+                    WriteFile(f, bits, bitlen, &w, NULL);
+                    CloseHandle(f);
+                    ok = 1;
+                }
+                GlobalUnlock(h);
+            }
+        }
+    }
+    CloseClipboard();
+    return ok;
+}
+int sn_clipboard_write_image(const u16 *path) {
+    HANDLE f = CreateFileW(path, 0x80000000, 1, NULL, 3, 0x80, NULL);
+    if (!f || f == (HANDLE)(i64)-1) return 0;
+    u8 head[54]; u32 rd = 0;
+    typedef i32 (WINAPI *ReadFile_t)(HANDLE, void *, u32, u32 *, void *);
+    ReadFile_t rf = (ReadFile_t)(usize)GetProcAddress((HMODULE)(usize)GetModuleHandleW((const u16 *)u"kernel32.dll"), "ReadFile");
+    if (!rf || !rf(f, head, 54, &rd, NULL)) { CloseHandle(f); return 0; }
+    u32 off = *(u32 *)(head + 10);
+    u32 size = *(u32 *)(head + 2);
+    u32 dib = (size > off ? size - off : 4096) + 64;
+    HANDLE h = GlobalAlloc(0x0002, dib);
+    int ok = 0;
+    if (h) {
+        u8 *p = (u8 *)GlobalLock(h);
+        if (p) {
+            memcpy(p, head + 14, 40);
+            u32 clr = *(u32 *)(p + 32);
+            u32 hdr = *(u32 *)p;
+            u32 bits = clr * 4;
+            u32 rest = size - 54 - bits;
+            if (rf(f, p + 40, rest, &rd, NULL) && rd == rest) {
+                if (OpenClipboard(NULL)) {
+                    EmptyClipboard();
+                    ok = SetClipboardData(8, h) ? 1 : 0;
+                    CloseClipboard();
+                }
+            }
+            GlobalUnlock(h);
+        }
+        if (!ok) GlobalFree(h);
+    }
+    CloseHandle(f);
+    return ok;
+}
+
+/* ---- DWM live thumbnails for the Alt+Tab switcher ---- */
+static i64 thumbs[16]; static int thumbs_n = 0;
+int sn_thumb_add(HWND dest, HWND src, int x, int y, int w, int h) {
+    if (thumbs_n >= 16) return 0;
+    i64 th = DwmRegisterThumbnail(dest, src);
+    if (!th) return 0;
+    struct {
+        u32 flags; RECT dst; RECT src; u8 opacity; BOOL visible; BOOL client;
+    } props;
+    props.flags = 0x1 | 0x2 | 0x4 | 0x8 | 0x10; /* RECTDESTINATION|RECTSOURCE|OPACITY|VISIBLE|SOURCE_CLIENT_AREA_ONLY */
+    props.dst.left = x; props.dst.top = y; props.dst.right = x + w; props.dst.bottom = y + h;
+    props.src.left = 0; props.src.top = 0; props.src.right = 0; props.src.bottom = 0;
+    props.opacity = 255; props.visible = 1; props.client = 0;
+    DwmUpdateThumbnailProperties(th, &props);
+    thumbs[thumbs_n++] = th;
+    return 1;
+}
+void sn_thumb_clear(void) {
+    for (int i = 0; i < thumbs_n; i++) DwmUnregisterThumbnail(thumbs[i]);
+    thumbs_n = 0;
+}
+
+/* ---- screenshot: drag-select overlay and capture ---- */
+static int shot_sel_active = 0, shot_done = 0;
+static int shot_x0 = 0, shot_y0 = 0, shot_x1 = 0, shot_y1 = 0;
+static i32 WINAPI shot_proc(HWND h, u32 msg, u64 wp, i64 lp) {
+    if (msg == 0x0201) { /* WM_LBUTTONDOWN */
+        POINT p; GetCursorPos(&p); shot_x0 = p.x; shot_y0 = p.y; shot_x1 = p.x; shot_y1 = p.y; shot_sel_active = 1; InvalidateRect(h, NULL, 1); return 0;
+    }
+    if (msg == 0x0200 && shot_sel_active) { POINT p; GetCursorPos(&p); shot_x1 = p.x; shot_y1 = p.y; InvalidateRect(h, NULL, 1); return 0; }
+    if (msg == 0x0202) { POINT p; GetCursorPos(&p); shot_x1 = p.x; shot_y1 = p.y; shot_sel_active = 0; shot_done = 1; PostQuitMessage(0); return 0; }
+    if (msg == 0x0100 && wp == 0x1B) { shot_done = 2; PostQuitMessage(0); return 0; }
+    if (msg == 0x0010 || msg == 0x0002) { PostQuitMessage(0); return 0; }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+int sn_screenshot_select(void) {
+    shot_done = 0; shot_sel_active = 0;
+    const u16 *cls = (const u16 *)u"SmoothNextShot";
+    struct {
+        u32 cbSize, style; void *lpfnWndProc; i32 cbClsExtra, cbWndExtra;
+        HINSTANCE hInstance; HICON hIcon; HANDLE hCursor; HANDLE hbrBackground;
+        LPCWSTR lpszMenuName; LPCWSTR lpszClassName; HICON hIconSm;
+    } wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc); wc.style = 3; wc.lpfnWndProc = (void *)shot_proc;
+    wc.hInstance = (HINSTANCE)(usize)GetModuleHandleW(NULL);
+    wc.hCursor = (HANDLE)(usize)LoadCursorW(NULL, (LPCWSTR)(usize)32512);
+    wc.lpszClassName = cls;
+    RegisterClassExW(&wc);
+    HWND h = CreateWindowExW(0x08080088u, cls, (const u16 *)u"Smooth Next capture", 0x80000000u, 0, 0, GetSystemMetrics(0), GetSystemMetrics(1), NULL, NULL, wc.hInstance, NULL);
+    if (!h) return 0;
+    HDC dc = GetDC(h);
+    HDC mem = CreateCompatibleDC(dc);
+    HDC scr = GetDC(NULL);
+    HBITMAP bmp = CreateCompatibleBitmap(scr, GetSystemMetrics(0), GetSystemMetrics(1));
+    SelectObject(mem, bmp);
+    BitBlt(mem, 0, 0, GetSystemMetrics(0), GetSystemMetrics(1), scr, 0, 0, 0x00CC0020);
+    ReleaseDC(NULL, scr);
+    ReleaseDC(h, dc);
+    SelectObject(mem, bmp);
+    SetForegroundWindow(h); SetFocus(h);
+    MSG m; while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+    DestroyWindow(h);
+    if (shot_done != 1) return 0;
+    int l = shot_x0 < shot_x1 ? shot_x0 : shot_x1, t = shot_y0 < shot_y1 ? shot_y0 : shot_y1;
+    int r = shot_x0 > shot_x1 ? shot_x0 : shot_x1, b = shot_y0 > shot_y1 ? shot_y0 : shot_y1;
+    if (r - l < 2 || b - t < 2) return 0;
+    shot_x0 = l; shot_y0 = t; shot_x1 = r; shot_y1 = b;
+    return 1;
+}
+int sn_shot_x(void) { return shot_x0; }
+int sn_shot_y(void) { return shot_y0; }
+int sn_shot_w(void) { return shot_x1 - shot_x0; }
+int sn_shot_h(void) { return shot_y1 - shot_y0; }
+static u8 *grab_bits = NULL; static int grab_w = 0, grab_h = 0;
+int sn_screenshot_capture(int x, int y, int w, int h, const u16 *path, int note) {
+    (void)note;
+    if (w <= 0 || h <= 0) return 0;
+    HDC scr = GetDC(NULL);
+    HDC mem = CreateCompatibleDC(scr);
+    void *bits = NULL;
+    struct { u32 biSize; i32 biWidth, biHeight; u16 biPlanes, biBitCount; u32 biCompression, biSizeImage; i32 xp, yp; u32 cu, ci; } bih;
+    memset(&bih, 0, sizeof(bih));
+    bih.biSize = sizeof(bih); bih.biWidth = w; bih.biHeight = -h; bih.biPlanes = 1; bih.biBitCount = 32; bih.biCompression = 0;
+    HBITMAP bmp = CreateDIBSection(mem, &bih, 0, &bits, NULL, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    BitBlt(mem, 0, 0, w, h, scr, x, y, 0x00CC0020 | 0x40000000);
+    /* Annotation: a subtle accent border drawn into the captured pixels. */
+    if (note) {
+        u8 *p = (u8 *)bits;
+        for (int t = 0; t < 3; t++) {
+            for (int i = 0; i < w; i++) {
+                u32 *a = (u32 *)(p + ((usize)t * w + i) * 4);
+                u32 *b = (u32 *)(p + ((usize)(h - 1 - t) * w + i) * 4);
+                *a = 0xFFD77800u; *b = 0xFFD77800u;
+            }
+            for (int j = 0; j < h; j++) {
+                u32 *a = (u32 *)(p + ((usize)j * w + t) * 4);
+                u32 *b = (u32 *)(p + ((usize)j * w + (w - 1 - t)) * 4);
+                *a = 0xFFD77800u; *b = 0xFFD77800u;
+            }
+        }
+    }
+    /* Clipboard DIB (bottom-up). */
+    struct { u32 biSize; i32 biWidth, biHeight; u16 biPlanes, biBitCount; u32 biCompression, biSizeImage; i32 xp, yp; u32 cu, ci; } db;
+    memset(&db, 0, sizeof(db));
+    db.biSize = 40; db.biWidth = w; db.biHeight = h; db.biPlanes = 1; db.biBitCount = 32; db.biCompression = 0; db.biSizeImage = (u32)(w * h * 4);
+    u32 total = 40 + (u32)(w * h * 4);
+    HANDLE hmem = GlobalAlloc(0x0042, total);
+    if (hmem) {
+        u8 *p = (u8 *)GlobalLock(hmem);
+        if (p) {
+            memcpy(p, &db, 40);
+            const u8 *src = (const u8 *)bits;
+            for (int j = 0; j < h; j++) memcpy(p + 40 + (usize)j * (usize)w * 4, src + (usize)(h - 1 - j) * (usize)w * 4, (usize)w * 4);
+            GlobalUnlock(hmem);
+            if (OpenClipboard(NULL)) {
+                EmptyClipboard();
+                if (!SetClipboardData(8, hmem)) GlobalFree(hmem);
+                CloseClipboard();
+            } else GlobalFree(hmem);
+        }
+    }
+    /* Save BMP file. */
+    int ok = 0;
+    if (path && path[0]) {
+        u32 pixel_bytes = (u32)(w * h * 4);
+        u32 size = 54 + pixel_bytes;
+        u8 fh[54]; memset(fh, 0, 54);
+        fh[0] = 'B'; fh[1] = 'M';
+        fh[2] = (u8)(size & 255); fh[3] = (u8)((size >> 8) & 255); fh[4] = (u8)((size >> 16) & 255); fh[5] = (u8)((size >> 24) & 255);
+        fh[10] = 54;
+        u8 *bi = fh + 14;
+        *(u32 *)(bi + 0) = 40; *(i32 *)(bi + 4) = w; *(i32 *)(bi + 8) = h; *(u16 *)(bi + 12) = 1; *(u16 *)(bi + 14) = 32;
+        *(u32 *)(bi + 20) = pixel_bytes;
+        HANDLE f = CreateFileW(path, 0x40000000, 0, NULL, 2, 0x80, NULL);
+        if (f && f != (HANDLE)(i64)-1) {
+            u32 wr = 0;
+            WriteFile(f, fh, 54, &wr, NULL);
+            const u8 *src = (const u8 *)bits;
+            for (int j = 0; j < h; j++) WriteFile(f, src + (usize)(h - 1 - j) * (usize)w * 4, (u32)(w * 4), &wr, NULL);
+            CloseHandle(f); ok = 1;
+        }
+    }
+    SelectObject(mem, old);
+    DeleteObject(bmp); DeleteDC(mem); ReleaseDC(NULL, scr);
+    return ok ? 2 : 1; /* 2 = saved, 1 = clipboard only */
+}
+
+/* ---- WinInet download + SHA-256 (CryptoAPI) ---- */
+int sn_http_download(const u16 *url, const u16 *path) {
+    HMODULE wi = (HMODULE)(usize)LoadLibraryW((const u16 *)u"wininet.dll");
+    if (!wi) return 0;
+    InternetOpenW_t open = (InternetOpenW_t)GetProcAddress(wi, "InternetOpenW");
+    InternetOpenUrlW_t openurl = (InternetOpenUrlW_t)GetProcAddress(wi, "InternetOpenUrlW");
+    InternetReadFile_t readf = (InternetReadFile_t)GetProcAddress(wi, "InternetReadFile");
+    InternetCloseHandle_t closeh = (InternetCloseHandle_t)GetProcAddress(wi, "InternetCloseHandle");
+    if (!open || !openurl || !readf || !closeh) return 0;
+    void *inet = open((const u16 *)u"Smooth Next", 0, NULL, NULL, 0);
+    if (!inet) return 0;
+    void *req = (void *)openurl(inet, url, NULL, 0, 0x80000000u, 0);
+    if (!req) { closeh(inet); return 0; }
+    HANDLE f = CreateFileW(path, 0x40000000, 0, NULL, 2, 0x80, NULL);
+    int ok = 0;
+    if (f && f != (HANDLE)(i64)-1) {
+        u8 buf[8192]; u32 got = 0; ok = 1;
+        while (readf(req, buf, sizeof(buf), &got) && got > 0) {
+            u32 wr = 0;
+            if (!WriteFile(f, buf, got, &wr, NULL) || wr != got) { ok = 0; break; }
+        }
+        CloseHandle(f);
+    }
+    closeh(req); closeh(inet);
+    return ok;
+}
+int sn_sha256_file(const u16 *path, u16 *hexout, int cap) {
+    HMODULE adv = (HMODULE)(usize)LoadLibraryW((const u16 *)u"advapi32.dll");
+    if (!adv) return 0;
+    CryptAcquireContextW_t acq = (CryptAcquireContextW_t)GetProcAddress(adv, "CryptAcquireContextW");
+    CryptCreateHash_t cch = (CryptCreateHash_t)GetProcAddress(adv, "CryptCreateHash");
+    CryptHashData_t chd = (CryptHashData_t)GetProcAddress(adv, "CryptHashData");
+    CryptGetHashParam_t cgp = (CryptGetHashParam_t)GetProcAddress(adv, "CryptGetHashParam");
+    CryptDestroyHash_t cdh = (CryptDestroyHash_t)GetProcAddress(adv, "CryptDestroyHash");
+    CryptReleaseContext_t crc = (CryptReleaseContext_t)GetProcAddress(adv, "CryptReleaseContext");
+    if (!acq || !cch || !chd || !cgp || !cdh || !crc) return 0;
+    HANDLE f = CreateFileW(path, 0x80000000, 1, NULL, 3, 0x80, NULL);
+    if (!f || f == (HANDLE)(i64)-1) return 0;
+    usize prov = 0;
+    if (!acq(&prov, NULL, NULL, 1, 0xF0000000u)) { CloseHandle(f); return 0; }
+    usize h = 0;
+    if (!cch(prov, 0x800C, 0, 0, &h)) { crc(prov, 0); CloseHandle(f); return 0; }
+    typedef i32 (WINAPI *ReadFile2_t)(HANDLE, void *, u32, u32 *, void *);
+    ReadFile2_t rf = (ReadFile2_t)(usize)GetProcAddress((HMODULE)(usize)GetModuleHandleW((const u16 *)u"kernel32.dll"), "ReadFile");
+    u8 buf[8192]; u32 got = 0; int ok = 1;
+    while (rf && rf(f, buf, sizeof(buf), &got, NULL) && got > 0) {
+        if (!chd(h, buf, got, 0)) { ok = 0; break; }
+    }
+    u8 digest[32]; u32 dl = 32;
+    if (ok) ok = cgp(h, 2, digest, &dl, 0);
+    cdh(h); crc(prov, 0); CloseHandle(f);
+    if (!ok) return 0;
+    const char *hex = "0123456789abcdef";
+    for (int i = 0; i < 32 && i * 2 + 1 < cap; i++) {
+        hexout[i * 2] = (u16)hex[(digest[i] >> 4) & 15];
+        hexout[i * 2 + 1] = (u16)hex[digest[i] & 15];
+    }
+    if (cap > 64) hexout[64] = 0;
+    return 1;
+}
+int sn_file_replace(const u16 *from, const u16 *to) {
+    return MoveFileExW(from, to, 1u | 2u) ? 1 : 0;
+}
+/* ---- Steam library game list ---- */
+static u16 steam_names[128][96];
+static u16 steam_targets[128][64];
+static int steam_n = 0; static int steam_ok = 0;
+static void steam_scan(const u16 *dir) {
+    u16 pat[512]; int n = 0;
+    for (int i = 0; dir[i] && n < 500; i++) pat[n++] = dir[i];
+    if (n > 0 && pat[n - 1] != '\\') pat[n++] = '\\';
+    pat[n++] = 'a'; pat[n++] = 'p'; pat[n++] = 'p'; pat[n++] = 'm'; pat[n++] = 'a'; pat[n++] = 'n';
+    pat[n++] = 'i'; pat[n++] = 'f'; pat[n++] = 'e'; pat[n++] = 's'; pat[n++] = 't'; pat[n++] = '_';
+    pat[n++] = '*'; pat[n++] = '.'; pat[n++] = 'a'; pat[n++] = 'c'; pat[n++] = 'f'; pat[n++] = 0;
+    struct { u32 attr; u64 ct, at, wt; u32 hi; u32 lo, hi2; u32 a, b, c; u16 name[260]; } fd;
+    void *h = FindFirstFileW(pat, &fd);
+    if (!h || h == (void *)(i64)-1) return;
+    do {
+        if (steam_n >= 128) break;
+        u16 full[512]; int m = 0;
+        for (int i = 0; dir[i] && m < 500; i++) full[m++] = dir[i];
+        if (m > 0 && full[m - 1] != '\\') full[m++] = '\\';
+        for (int i = 0; fd.name[i] && m < 505; i++) full[m++] = fd.name[i];
+        full[m] = 0;
+        HANDLE f = CreateFileW(full, 0x80000000, 1, NULL, 3, 0x80, NULL);
+        if (!f || f == (HANDLE)(i64)-1) continue;
+        char data[8192]; u32 got = 0;
+        typedef i32 (WINAPI *ReadFile3_t)(HANDLE, void *, u32, u32 *, void *);
+        ReadFile3_t rf = (ReadFile3_t)(usize)GetProcAddress((HMODULE)(usize)GetModuleHandleW((const u16 *)u"kernel32.dll"), "ReadFile");
+        if (rf) rf(f, data, sizeof(data) - 1, &got, NULL);
+        CloseHandle(f);
+        data[got] = 0;
+        /* appid from filename appmanifest_<id>.acf */
+        u16 idbuf[24]; int il = 0;
+        for (int i = 12; fd.name[i] && fd.name[i] != '.' && il < 20; i++) idbuf[il++] = fd.name[i];
+        idbuf[il] = 0;
+        char *p = strstr(data, "\"name\"");
+        if (!p) continue;
+        p = strchr(p, '"'); if (!p) continue; p = strchr(p + 1, '"'); if (!p) continue; p++;
+        char *e = strchr(p, '"'); if (!e) continue;
+        int nl = (int)(e - p); if (nl <= 0 || nl > 90) continue;
+        u16 wname[96]; for (int i = 0; i < nl; i++) wname[i] = (u16)(u8)p[i];
+        wname[nl] = 0;
+        for (int i = 0; i <= nl; i++) steam_names[steam_n][i] = wname[i];
+        const u16 *prefix = (const u16 *)u"steam://rungameid/";
+        int k = 0; for (; prefix[k]; k++) steam_targets[steam_n][k] = prefix[k];
+        for (int i = 0; i < il && k < 60; i++) steam_targets[steam_n][k++] = idbuf[i];
+        steam_targets[steam_n][k] = 0;
+        steam_n++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+int sn_steam_games_refresh(void) {
+    if (!steam_ok) {
+        steam_n = 0;
+        const u16 *paths[3] = {
+            (const u16 *)u"C:\\Program Files (x86)\\Steam\\steamapps",
+            (const u16 *)u"C:\\Program Files\\Steam\\steamapps",
+            (const u16 *)u"C:\\SteamLibrary\\steamapps"
+        };
+        for (int i = 0; i < 3; i++) steam_scan(paths[i]);
+        steam_ok = 1;
+    }
+    return steam_n;
+}
+int sn_steam_game_name(int i, u16 *buf, int cap) {
+    if (i < 0 || i >= steam_n) return 0;
+    int k = 0; for (; steam_names[i][k] && k < cap - 1; k++) buf[k] = steam_names[i][k];
+    buf[k] = 0; return k;
+}
+int sn_steam_game_target(int i, u16 *buf, int cap) {
+    if (i < 0 || i >= steam_n) return 0;
+    int k = 0; for (; steam_targets[i][k] && k < cap - 1; k++) buf[k] = steam_targets[i][k];
+    buf[k] = 0; return k;
+}

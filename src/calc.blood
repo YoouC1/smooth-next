@@ -1,0 +1,284 @@
+/// Arithmetic evaluator, quick-add commands and AI usage rings. Pure and tested.
+namespace smooth_next
+
+/// Evaluate a simple arithmetic expression (numbers, + - * /, parentheses, unary minus).
+pub fn calc_eval(src: str) -> Option<f64> {
+    let text = src.trim()
+    if text == "" { return Option.None }
+    let st = Calc { s: text.clone(), at: 0u64 }
+    let v = calc_expr(mut st)
+    if v is .None { return Option.None }
+    if st.at < text.len() {
+        let rest = text[st.at..text.len()].trim()
+        if rest != "" && rest != "=" { return Option.None }
+    }
+    v
+}
+
+struct Calc { s: str, at: u64 }
+
+priv fn calc_skip(mut st: Calc) {
+    loop {
+        if st.at >= st.s.len() { break }
+        let c = st.s.byte(st.at)
+        if c == 32u8 || c == 9u8 { st.at = st.at + 1u64 } else { break }
+    }
+}
+
+priv fn calc_expr(mut st: Calc) -> Option<f64> {
+    calc_skip(mut st)
+    let mut_v = calc_term(mut st)
+    if mut_v is .None { return Option.None }
+    let acc = mut_v ?? 0.0f64
+    loop {
+        calc_skip(mut st)
+        if st.at >= st.s.len() { break }
+        let op = st.s.byte(st.at)
+        if op == 43u8 || op == 45u8 {
+            st.at = st.at + 1u64
+            let rhs = calc_term(mut st)
+            if rhs is .None { return Option.None }
+            let r = rhs ?? 0.0f64
+            if op == 43u8 { acc = acc + r } else { acc = acc - r }
+        } else { break }
+    }
+    Option.Some(acc)
+}
+
+priv fn calc_term(mut st: Calc) -> Option<f64> {
+    calc_skip(mut st)
+    let mut_v = calc_factor(mut st)
+    if mut_v is .None { return Option.None }
+    let acc = mut_v ?? 0.0f64
+    loop {
+        calc_skip(mut st)
+        if st.at >= st.s.len() { break }
+        let op = st.s.byte(st.at)
+        if op == 42u8 || op == 47u8 {
+            st.at = st.at + 1u64
+            let rhs = calc_factor(mut st)
+            if rhs is .None { return Option.None }
+            let r = rhs ?? 0.0f64
+            if op == 42u8 { acc = acc * r } else {
+                if r == 0.0f64 { return Option.None }
+                acc = acc / r
+            }
+        } else { break }
+    }
+    Option.Some(acc)
+}
+
+priv fn calc_factor(mut st: Calc) -> Option<f64> {
+    calc_skip(mut st)
+    if st.at >= st.s.len() { return Option.None }
+    let c = st.s.byte(st.at)
+    if c == 45u8 {
+        st.at = st.at + 1u64
+        let v = calc_factor(mut st)
+        if v is .Some(x) { return Option.Some(0.0f64 - x) }
+        return Option.None
+    }
+    if c == 43u8 {
+        st.at = st.at + 1u64
+        return calc_factor(mut st)
+    }
+    if c == 40u8 {
+        st.at = st.at + 1u64
+        let v = calc_expr(mut st)
+        calc_skip(mut st)
+        if st.at < st.s.len() && st.s.byte(st.at) == 41u8 {
+            st.at = st.at + 1u64
+            return v
+        }
+        return Option.None
+    }
+    let start = st.at
+    let dots = 0u32
+    while st.at < st.s.len() {
+        let d = st.s.byte(st.at)
+        if d >= 48u8 && d <= 57u8 { st.at = st.at + 1u64 } else {
+            if d == 46u8 && dots == 0u32 { dots = 1u32; st.at = st.at + 1u64 } else { break }
+        }
+    }
+    if st.at == start { return Option.None }
+    let parsed = try { std.num.parse_f64(st.s[start..st.at].clone())? } catch { std.Malformed => { return Option.None } }
+    Option.Some(parsed)
+}
+
+pub fn calc_format(v: f64) -> str {
+    if (v - v.round()).abs() < 1.0e-9f64 {
+        let n = v.round().to_i64()
+        if n >= -9007199254740991i64 && n <= 9007199254740991i64 { return std.text.show(n) }
+    }
+    let rounded = (v * 1000000.0f64).round() / 1000000.0f64
+    let s = std.text.show(rounded)
+    s
+}
+
+pub const QA_NONE: u32 = 0u32
+pub const QA_TIMER: u32 = 1u32
+pub const QA_YT: u32 = 2u32
+pub const QA_CH: u32 = 3u32
+pub const QA_WEB: u32 = 4u32
+pub const QA_MATH: u32 = 5u32
+
+@derive(Show)
+pub struct QuickAdd {
+    pub kind: u32,
+    pub arg: str,
+    pub result: str,
+    pub url: str
+}
+
+/// Recognize the quick-add grammar: `timer 10`, `yt lo-fi`, `gh rust`, `10+5`, or web words.
+pub fn quick_add(src: str) -> QuickAdd {
+    let t = src.trim()
+    let low = lower_key(t)
+    if t == "" { return QuickAdd { kind: QA_NONE, arg: "", result: "", url: "" } }
+    if low.starts_with("timer ") {
+        let rest = t[6u64..t.len()].trim()
+        let mins = std.num.parse_u64(rest) ?? 0u64
+        if mins > 0u64 && mins <= 1440u64 {
+            return QuickAdd { kind: QA_TIMER, arg: rest.clone(), result: std.text.show(mins), url: "" }
+        }
+    }
+    if low.starts_with("yt ") || low.starts_with("youtube ") {
+        let rest = if low.starts_with("yt ") { t[3u64..t.len()].trim() } else { t[8u64..t.len()].trim() }
+        return QuickAdd { kind: QA_YT, arg: rest.clone(), result: "YouTube", url: url_join("https://www.youtube.com/results?search_query=", rest) }
+    }
+    if low.starts_with("gh ") {
+        let rest = t[3u64..t.len()].trim()
+        return QuickAdd { kind: QA_CH, arg: rest.clone(), result: "GitHub", url: url_join("https://github.com/search?q=", rest) }
+    }
+    if low.starts_with("web ") || low.starts_with("? ") {
+        let rest = if low.starts_with("web ") { t[4u64..t.len()].trim() } else { t[2u64..t.len()].trim() }
+        return QuickAdd { kind: QA_WEB, arg: rest.clone(), result: "Search", url: url_join("https://www.bing.com/search?q=", rest) }
+    }
+    // Arithmetic wins over web when the expression parses.
+    if t.len() >= 3u64 && has_digit_and_op(t) {
+        if calc_eval(t) is .Some(v) {
+            return QuickAdd { kind: QA_MATH, arg: t.clone(), result: calc_format(v), url: "" }
+        }
+    }
+    QuickAdd { kind: QA_WEB, arg: t.clone(), result: "Search", url: url_join("https://www.bing.com/search?q=", t) }
+}
+
+priv fn has_digit_and_op(s: str) -> bool {
+    let digit = false
+    let op = false
+    for c in s.chars() {
+        if c >= 48u32 && c <= 57u32 { digit = true }
+        if c == 43u32 || c == 45u32 || c == 42u32 || c == 47u32 { op = true }
+    }
+    digit && op
+}
+
+/// Percent-encode a query for a URL.
+pub fn url_encode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    for c in s.chars() {
+        let safe = (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 48u32 && c <= 57u32) || c == 45u32 || c == 46u32 || c == 95u32 || c == 126u32
+        if safe {
+            out.push_byte(c.to_u8())
+        } else {
+            if c < 128u32 {
+                out.push_byte(37u8)
+                out.push_byte(hex[(c >> 4u32).to_u64()..(c >> 4u32).to_u64() + 1u64].clone().byte(0u64))
+                out.push_byte(hex[(c & 15u32).to_u64()..(c & 15u32).to_u64() + 1u64].clone().byte(0u64))
+            } else {
+                let b = std.bytes.Bytes.new()
+                if c < 0x800u32 {
+                    b.push_byte((0xC0u32 | (c >> 6u32)).to_u8())
+                } else {
+                    b.push_byte((0xE0u32 | (c >> 12u32)).to_u8())
+                    b.push_byte((0x80u32 | ((c >> 6u32) & 0x3Fu32)).to_u8())
+                }
+                b.push_byte((0x80u32 | (c & 0x3Fu32)).to_u8())
+                for i in 0..b.len() {
+                    let v = b.byte(i).to_u32()
+                    out.push_byte(37u8)
+                    out.push_byte(hex[(v >> 4u32).to_u64()..(v >> 4u32).to_u64() + 1u64].clone().byte(0u64))
+                    out.push_byte(hex[(v & 15u32).to_u64()..(v & 15u32).to_u64() + 1u64].clone().byte(0u64))
+                }
+            }
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+pub fn url_join(base: str, query: str) -> str {
+    let s = base.clone()
+    s.push(url_encode(query))
+    s
+}
+
+// ---------------------------------------------------------------- AI usage rings
+
+pub struct UsageRing {
+    pub name: str,
+    pub used: f64,
+    pub limit: f64
+}
+
+priv fn ring_fraction(r: UsageRing) -> f32 {
+    if r.limit <= 0.0f64 { return 0.0f32 }
+    let f = r.used / r.limit
+    if f < 0.0f64 { return 0.0f32 }
+    if f > 1.0f64 { return 1.0f32 }
+    f.to_f32()
+}
+
+/// Ring arc in degrees (0..360), starting at 12 o'clock going clockwise.
+priv fn ring_sweep(r: UsageRing) -> f32 {
+    ring_fraction(r) * 360.0f32
+}
+
+priv fn rings_urgency(rings: Vec<UsageRing>) -> f32 {
+    let worst = 0.0f32
+    for i in 0..rings.len() {
+        let f = ring_fraction(rings[i])
+        if f > worst { worst = f }
+    }
+    worst
+}
+
+test "calculator handles precedence and parentheses" {
+    if calc_eval("1+2*3") is .Some(v) { assert v == 7.0f64 } else { assert false }
+    if calc_eval("(1+2)*3") is .Some(v) { assert v == 9.0f64 } else { assert false }
+    if calc_eval("10/4") is .Some(v) { assert v == 2.5f64 } else { assert false }
+    if calc_eval("-3 + 5.5 * 2") is .Some(v) { assert v == 8.0f64 } else { assert false }
+    assert calc_eval("8/0").is_none()
+    assert calc_eval("hello").is_none()
+    assert calc_eval("1+").is_none()
+    if calc_eval("2*(3+(4-1))") is .Some(v) { assert v == 12.0f64 } else { assert false }
+    assert calc_format(7.0f64) == "7"
+    assert calc_format(2.5f64) == "2.5"
+}
+
+test "quick add parses commands and math" {
+    let t = quick_add("timer 10")
+    assert t.kind == QA_TIMER && t.result == "10"
+    assert quick_add("timer 0").kind != QA_TIMER
+    let y = quick_add("yt lo-fi")
+    assert y.kind == QA_YT && y.url == "https://www.youtube.com/results?search_query=lo-fi"
+    let g = quick_add("gh rust")
+    assert g.kind == QA_CH && g.url == "https://github.com/search?q=rust"
+    let m = quick_add("12*3")
+    assert m.kind == QA_MATH && m.result == "36"
+    let w = quick_add("cats and dogs")
+    assert w.kind == QA_WEB && w.url.starts_with("https://www.bing.com/search?q=cats%20and%20dogs")
+    assert quick_add("").kind == QA_NONE
+}
+
+test "url encoding and usage rings" {
+    assert url_encode("a b&c") == "a%20b%26c"
+    let r = UsageRing { name: "Claude", used: 25.0f64, limit: 50.0f64 }
+    assert ring_fraction(r) == 0.5f32 && ring_sweep(r) == 180.0f32
+    let over = UsageRing { name: "Codex", used: 80.0f64, limit: 50.0f64 }
+    assert ring_fraction(over) == 1.0f32
+    let v = Vec.new<UsageRing>()
+    v.push(r)
+    v.push(over)
+    assert rings_urgency(v) == 1.0f32
+}

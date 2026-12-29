@@ -1,0 +1,207 @@
+/// Start/search launcher: query classification, app + settings + Steam ranking and
+/// keyboard navigation. Pure; the live layer supplies the app list and launches.
+namespace smooth_next
+
+pub const LK_APP: u32 = 1u32
+pub const LK_STEAM: u32 = 2u32
+pub const LK_SETTING: u32 = 3u32
+pub const LK_COMMAND: u32 = 4u32
+pub const LK_ACTION: u32 = 5u32
+
+pub struct LaunchEntry {
+    pub kind: u32,
+    pub title: str,
+    pub subtitle: str,
+    pub target: str,
+    pub icon: u64 = 0u64
+}
+
+@derive(Show)
+pub struct SettingRow {
+    pub title: str,
+    pub key: str,
+    pub section: str,
+    pub hint: str
+}
+
+/// Searchable settings rows; the settings panel jumps to and edits these keys.
+pub fn settings_rows() -> Vec<SettingRow> {
+    let v = Vec.new<SettingRow>()
+    v.push(SettingRow { title: "Position", key: "edge", section: "bar", hint: "bottom / top" })
+    v.push(SettingRow { title: "All monitors", key: "all_screens", section: "bar", hint: "true / false" })
+    v.push(SettingRow { title: "Auto-hide", key: "hide", section: "bar", hint: "never / always / when_reaches" })
+    v.push(SettingRow { title: "Reserve work area", key: "reserve_space", section: "bar", hint: "true / false" })
+    v.push(SettingRow { title: "Magnify icons", key: "magnify", section: "bar", hint: "true / false" })
+    v.push(SettingRow { title: "Theme", key: "theme", section: "look", hint: "auto / dark / light" })
+    v.push(SettingRow { title: "Glass", key: "glass", section: "look", hint: "live / wallpaper / solid" })
+    v.push(SettingRow { title: "Tint", key: "tint", section: "look", hint: "0.0 - 1.0" })
+    v.push(SettingRow { title: "Accent", key: "accent", section: "look", hint: "auto or #rrggbb" })
+    v.push(SettingRow { title: "Motion style", key: "style", section: "look", hint: "springy / calm" })
+    v.push(SettingRow { title: "Motion speed", key: "speed", section: "look", hint: "relaxed / normal / snappy" })
+    v.push(SettingRow { title: "Language", key: "language", section: "general", hint: "auto / en / zh / pl" })
+    v.push(SettingRow { title: "Replace taskbar", key: "replace_taskbar", section: "general", hint: "true / false" })
+    v.push(SettingRow { title: "Launcher hotkeys", key: "hotkeys", section: "general", hint: "true / false" })
+    v.push(SettingRow { title: "Clipboard history", key: "clipboard", section: "general", hint: "true / false" })
+    v.push(SettingRow { title: "Auto update check", key: "update_check", section: "general", hint: "true / false" })
+    v.push(SettingRow { title: "Check for updates", key: "check_update", section: "general", hint: "GitHub release" })
+    v.push(SettingRow { title: "About Smooth Next", key: "about", section: "general", hint: "0.4.0" })
+    v
+}
+
+/// Keyboard actions understood by lists and panels.
+pub const NAV_UP: u32 = 1u32
+pub const NAV_DOWN: u32 = 2u32
+pub const NAV_ENTER: u32 = 3u32
+pub const NAV_ESCAPE: u32 = 4u32
+pub const NAV_DELETE: u32 = 5u32
+
+pub fn nav_index(selected: i32, count: u64, action: u32) -> i32 {
+    if count == 0u64 { return 0i32 }
+    let n = count.to_i32()
+    if action == NAV_UP {
+        if selected <= 0i32 { return n - 1i32 }
+        return selected - 1i32
+    }
+    if action == NAV_DOWN {
+        if selected + 1i32 >= n { return 0i32 }
+        return selected + 1i32
+    }
+    let s = if selected < 0i32 { 0i32 } else { if selected >= n { n - 1i32 } else { selected } }
+    s
+}
+
+/// Digit shortcuts in a list (1..9), clamped to available rows; -1 for no jump.
+pub fn digit_jump(key: u8, count: u64) -> i32 {
+    if key < 49u8 || key > 57u8 { return -1i32 }
+    let idx = (key - 49u8).to_i32()
+    if idx.to_u64() >= count { return -1i32 }
+    idx
+}
+
+/// Rank filter: exact and prefix matches first, then substring, preserving source order.
+pub fn filter_entries(move entries: Vec<LaunchEntry>, query: str) -> Vec<LaunchEntry> {
+    let q = lower_key(query.trim())
+    if q == "" { return entries }
+    let exact = Vec.new<LaunchEntry>()
+    let prefix = Vec.new<LaunchEntry>()
+    let middle = Vec.new<LaunchEntry>()
+    for i in 0..entries.len() {
+        let e = entry_copy(entries[i])
+        let t = lower_key(e.title)
+        let sub = lower_key(e.subtitle)
+        if t == q { exact.push(e) } else {
+            if t.starts_with(q) { prefix.push(e) } else {
+                if t.contains(q) || sub.contains(q) { middle.push(e) }
+            }
+        }
+    }
+    for i in 0..prefix.len() { exact.push(entry_copy(prefix[i])) }
+    for i in 0..middle.len() { exact.push(entry_copy(middle[i])) }
+    exact
+}
+
+priv fn entry_copy(e: LaunchEntry) -> LaunchEntry {
+    LaunchEntry { kind: e.kind, title: e.title.clone(), subtitle: e.subtitle.clone(), target: e.target.clone(), icon: e.icon }
+}
+
+priv fn filter_settings(query: str) -> Vec<SettingRow> {
+    let all = settings_rows()
+    if query.trim() == "" { return all }
+    let q = lower_key(query.trim())
+    let out = Vec.new<SettingRow>()
+    for i in 0..all.len() {
+        if lower_key(all[i].title).contains(q) || lower_key(all[i].key).contains(q) {
+            out.push(SettingRow { title: all[i].title.clone(), key: all[i].key.clone(), section: all[i].section.clone(), hint: all[i].hint.clone() })
+        }
+    }
+    out
+}
+
+/// Parse a GitHub-style version tag ("v0.4.0") into three numbers. None when malformed.
+pub fn version_parts(tag: str) -> Option<(u32, u32, u32)> {
+    let t = tag.trim()
+    let body = if t.starts_with("v") || t.starts_with("V") { t[1u64..t.len()].clone() } else { t.clone() }
+    let cut = body.find("-") ?? body.len()
+    let core = body[0u64..cut].clone()
+    let parts = core.split(".")
+    if parts.len() < 3u64 { return Option.None }
+    let a = std.num.parse_u64(parts[0].trim()) ?? 999999u64
+    let b = std.num.parse_u64(parts[1].trim()) ?? 999999u64
+    let c = std.num.parse_u64(parts[2].trim()) ?? 999999u64
+    if a > 999999u64 || b > 999999u64 || c > 999999u64 { return Option.None }
+    Option.Some((a.to_u32(), b.to_u32(), c.to_u32()))
+}
+
+pub fn version_newer(latest: str, current: str) -> bool {
+    match (version_parts(latest), version_parts(current)) {
+        (.Some(a), .Some(b)) => {
+            if a.0 != b.0 { return a.0 > b.0 }
+            if a.1 != b.1 { return a.1 > b.1 }
+            a.2 > b.2
+        },
+        _ => false
+    }
+}
+
+/// Merge installed-app rows and Steam rows into launcher entries, de-duplicated by title.
+priv fn app_entries(names: Vec<str>, steam: Vec<str>, icon_map: Vec<u64>) -> Vec<LaunchEntry> {
+    let out = Vec.new<LaunchEntry>()
+    let seen = Vec.new<str>()
+    for i in 0..names.len() {
+        let n = names[i].clone()
+        let k = lower_key(n)
+        let dup = false
+        for j in 0..seen.len() { if seen[j] == k { dup = true } }
+        if dup { continue }
+        seen.push(k)
+        let icon = if i < icon_map.len() { icon_map[i] } else { 0u64 }
+        out.push(LaunchEntry { kind: LK_APP, title: n.clone(), subtitle: "Application", target: n.clone(), icon: icon })
+    }
+    for i in 0..steam.len() {
+        let n = steam[i].clone()
+        let k = lower_key(n)
+        let dup = false
+        for j in 0..seen.len() { if seen[j] == k { dup = true } }
+        if dup { continue }
+        seen.push(k)
+        out.push(LaunchEntry { kind: LK_STEAM, title: n.clone(), subtitle: "Steam game", target: n.clone(), icon: 0u64 })
+    }
+    out
+}
+
+test "launcher filters and ranks entries" {
+    let names = Vec.new<str>()
+    names.push("Chrome")
+    names.push("Calculator")
+    names.push("Terminal")
+    names.push("Chrome Beta")
+    let empty_s = Vec.new<str>()
+    let empty_i = Vec.new<u64>()
+    let e = app_entries(names, empty_s, empty_i)
+    assert e.len() == 4u64
+    let f = filter_entries(e.clone(), "calc")
+    assert f.len() == 1u64 && f[0].title == "Calculator"
+    let c = filter_entries(e.clone(), "chrome")
+    assert c.len() == 2u64 && c[0].title == "Chrome" && c[1].title == "Chrome Beta"
+    assert filter_entries(c, "zzz").len() == 0u64
+}
+
+test "launcher settings rows and navigation" {
+    assert settings_rows().len() >= 17u64
+    assert filter_settings("theme").len() == 1u64
+    assert filter_settings("hide").len() == 1u64 && filter_settings("update").len() == 2u64
+    assert nav_index(0i32, 3u64, NAV_UP) == 2i32
+    assert nav_index(2i32, 3u64, NAV_DOWN) == 0i32
+    assert nav_index(1i32, 3u64, NAV_ENTER) == 1i32
+    assert digit_jump(49u8, 3u64) == 0i32
+    assert digit_jump(51u8, 3u64) == 2i32
+    assert digit_jump(52u8, 3u64) == -1i32
+}
+
+test "version comparison for the updater" {
+    assert version_newer("v0.4.0", "0.3.1")
+    assert version_newer("v1.0.0", "0.9.9")
+    assert !version_newer("v0.3.1", "0.3.1")
+    assert !version_newer("garbage", "0.3.1")
+    assert version_parts("v0.4.1-rc1") is .Some((0u32, 4u32, 1u32))
+}

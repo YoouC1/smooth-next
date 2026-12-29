@@ -257,7 +257,7 @@ pub layer InstallOs.Live: InstallOs needs { std.sys.Env, std.sys.Fs, smooth_next
 
 /// Version string without the "Smooth Next " prefix.
 pub fn version_only() -> str {
-    "0.3.0"
+    "0.3.1"
 }
 
 priv fn reg_str(key: [u16], name: str, value: str) -> bool needs { smooth_next.SmoothC } {

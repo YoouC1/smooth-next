@@ -6,12 +6,13 @@ Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://githu
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.3.0, Milestone 3.** The Windows program is a real taskbar replacement: a glass bar painted with
+> **State: 0.3.1, Milestone 3b.** The Windows program is a real taskbar replacement: a glass bar painted with
 > DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
 > closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
 > tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
-> Installer, Start Menu shortcut, *Installed apps* entry and autostart are wired. Launcher, Alt+Tab, clipboard,
-> screenshots, settings, i18n and self-update arrive in Milestones 3 and 4 (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> Milestone 3b adds the Start/search launcher, Alt+Tab switcher with live thumbnails, Win+V clipboard history,
+> screenshot capture, calculator/quick-add commands and update staging. Settings UI, complete i18n, the updater
+> apply/rollback flow and per-monitor bars arrive in Milestone 4 (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## What is in this build
 
@@ -25,7 +26,14 @@ It is one native program: no browser engine, no background service, no account.
 
 Milestone 3 adds: corrected 12-field DirectComposition swap chain with `WS_EX_NOREDIRECTIONBITMAP` and per-pixel layered GDI fallback, gradient glass with shadow rings, rim and specular highlight, real app icons and window grouping, Taskband pin import, Start button and installed-apps list, glass flyouts (volume, calendar, network, power, Start), glass right-click menus, EN/ZH/PL strings, `config.toml`, fullscreen/auto-hide policies, work-area reservation, detached `--watch` guard with crash restart, event-driven idle loop and installer fixes. Known limits: the live bar is still one window on the primary monitor, and real Windows 11 DWM visuals have not been screenshot-verified (the verified screenshot is the Wine GDI fallback).
 
-Release size at Milestone 3: **578048 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
+Milestone 3b adds: Start/search launcher on the Windows key (installed apps, Steam games, calculator, quick timer,
+web/YouTube/Channel shortcuts, ranked filtering), Alt+Tab switcher with DWM thumbnails and type-to-filter, Win+V
+clipboard history with categories, pin/delete/paste and local-only opt-out, Win+Shift+S screenshot capture with
+BMP save and clipboard, and staged self-update download/SHA-256 verification. Hotkey replacement and clipboard
+history can each be disabled in `config.toml`. Known limits: the updater still needs its confirmation/apply/rollback
+flow and the settings UI is a minimal panel.
+
+Release size at Milestone 3b: **712192 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
 
 ## Install (Windows 11, one line)
 

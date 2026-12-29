@@ -1,0 +1,154 @@
+/// Alt+Tab switcher model: recent window order, filter, selection, commit and delete.
+/// Pure; the live layer registers DWM thumbnails for the visible cells.
+namespace smooth_next
+
+pub struct SwitchEntry {
+    pub hwnd: u64,
+    pub title: str,
+    pub exe: str,
+    pub icon: u64 = 0u64
+}
+
+pub struct Switcher {
+    pub entries: Vec<SwitchEntry>,
+    pub filter: str,
+    pub selected: i32,
+    pub previous: u64
+}
+
+/// Open with the current foreground window placed first and the next window selected,
+/// matching the usual Alt+Tab "one tap switches to the previous window" behaviour.
+pub fn switcher_open(move entries: Vec<SwitchEntry>, foreground: u64) -> Switcher {
+    let ordered = Vec.new<SwitchEntry>()
+    let fg_idx = 0u64
+    let found = false
+    for i in 0..entries.len() {
+        if entries[i].hwnd == foreground { fg_idx = i; found = true }
+    }
+    if found {
+        for i in 0..entries.len() {
+            let src = (fg_idx + i) % entries.len()
+            ordered.push(switch_copy(entries[src]))
+        }
+    } else {
+        for i in 0..entries.len() { ordered.push(switch_copy(entries[i])) }
+    }
+    let sel = if ordered.len() > 1u64 { 1i32 } else { 0i32 }
+    Switcher { entries: ordered, filter: "", selected: sel, previous: foreground }
+}
+
+priv fn switch_copy(e: SwitchEntry) -> SwitchEntry {
+    SwitchEntry { hwnd: e.hwnd, title: e.title.clone(), exe: e.exe.clone(), icon: e.icon }
+}
+
+pub fn switcher_visible(s: Switcher) -> Vec<SwitchEntry> {
+    let q = lower_key(s.filter.trim())
+    let out = Vec.new<SwitchEntry>()
+    if q == "" {
+        for i in 0..s.entries.len() { out.push(switch_copy(s.entries[i])) }
+        return out
+    }
+    for i in 0..s.entries.len() {
+        if lower_key(s.entries[i].title).contains(q) || lower_key(s.entries[i].exe).contains(q) { out.push(switch_copy(s.entries[i])) }
+    }
+    out
+}
+
+pub fn switcher_move(s: Switcher, step: i32) -> Switcher {
+    let vis = switcher_visible(s)
+    if vis.len() == 0u64 { return s.clone() }
+    let n = vis.len().to_i32()
+    let cur = if s.selected < 0i32 { 0i32 } else { if s.selected >= n { n - 1i32 } else { s.selected } }
+    let next = cur + step
+    let fixed = if next < 0i32 { n - 1i32 } else { if next >= n { 0i32 } else { next } }
+    Switcher { entries: s.entries.clone(), filter: s.filter.clone(), selected: fixed, previous: s.previous }
+}
+
+pub fn switcher_type(move s: Switcher, ch: u32) -> Switcher {
+    let t = s.filter.clone()
+    if ch >= 32u32 && ch <= 126u32 {
+        let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+        t.push(ascii_str(c))
+    }
+    Switcher { entries: s.entries, filter: t, selected: 0i32, previous: s.previous }
+}
+
+priv fn ascii_str(cp: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(cp.to_u8())
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move b)) ?? ""
+}
+
+pub fn switcher_backspace(move s: Switcher) -> Switcher {
+    let t = s.filter.clone()
+    if t.len() > 0u64 {
+        let cut = t.len() - 1u64
+        t = t[0u64..cut].clone()
+    }
+    Switcher { entries: s.entries, filter: t, selected: 0i32, previous: s.previous }
+}
+
+/// Choose the selected entry; returns (window handle, remaining switcher).
+pub fn switcher_commit(s: Switcher) -> (u64, Switcher) {
+    let vis = switcher_visible(s)
+    if vis.len() == 0u64 { return (0u64, s.clone()) }
+    let idx = if s.selected < 0i32 { 0u64 } else {
+        let i = s.selected.to_u64()
+        if i >= vis.len() { vis.len() - 1u64 } else { i }
+    }
+    let hwnd = vis[idx].hwnd
+    let rest = switcher_remove(s.clone(), hwnd)
+    (hwnd, rest)
+}
+
+pub fn switcher_remove(move s: Switcher, hwnd: u64) -> Switcher {
+    let out = Vec.new<SwitchEntry>()
+    for i in 0..s.entries.len() {
+        if s.entries[i].hwnd != hwnd { out.push(switch_copy(s.entries[i])) }
+    }
+    let vc = out.len()
+    let sel = if s.selected.to_u64() >= vc && vc > 0u64 { (vc - 1u64).to_i32() } else { s.selected }
+    Switcher { entries: out, filter: s.filter, selected: sel, previous: s.previous }
+}
+
+pub fn switcher_drop_selected(s: Switcher) -> Switcher {
+    let vis = switcher_visible(s)
+    if vis.len() == 0u64 { return s.clone() }
+    let idx = if s.selected < 0i32 { 0u64 } else {
+        let i = s.selected.to_u64()
+        if i >= vis.len() { vis.len() - 1u64 } else { i }
+    }
+    switcher_remove(s.clone(), vis[idx].hwnd)
+}
+
+test "switcher opens on the previous window and cycles" {
+    let e = Vec.new<SwitchEntry>()
+    e.push(SwitchEntry { hwnd: 10u64, title: "A", exe: "a.exe" })
+    e.push(SwitchEntry { hwnd: 20u64, title: "B", exe: "b.exe" })
+    e.push(SwitchEntry { hwnd: 30u64, title: "C", exe: "c.exe" })
+    let s = switcher_open(e.clone(), 10u64)
+    assert s.entries[0].hwnd == 10u64 && s.entries[1].hwnd == 20u64
+    assert s.selected == 1i32
+    let s = switcher_move(s, 1i32)
+    assert s.selected == 2i32
+    let (h, rest) = switcher_commit(s)
+    assert h == 30u64 && rest.entries.len() == 2u64
+    let wrapped = switcher_move(s, 1i32)
+    assert wrapped.selected == 0i32
+}
+
+test "switcher filter, delete and digits" {
+    let e = Vec.new<SwitchEntry>()
+    e.push(SwitchEntry { hwnd: 1u64, title: "Firefox", exe: "firefox.exe" })
+    e.push(SwitchEntry { hwnd: 2u64, title: "Terminal", exe: "wt.exe" })
+    let s = switcher_open(e.clone(), 0u64)
+    let f = switcher_type(s.clone(), 84u32) // 'T' becomes 't'
+    assert f.filter == "t"
+    assert switcher_visible(f).len() == 1u64
+    let b = switcher_backspace(f)
+    assert b.filter == ""
+    let d = switcher_drop_selected(s.clone())
+    assert d.entries.len() == 1u64
+    assert digit_jump(49u8, 2u64) == 0i32
+    assert digit_jump(57u8, 2u64) == -1i32
+}

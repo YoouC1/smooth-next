@@ -25,6 +25,9 @@ pub struct Config {
     pub pins: Vec<str> = Vec.new<str>(),
     pub hidden_apps: Vec<str> = Vec.new<str>(),
     pub order: Vec<str> = Vec.new<str>()
+    pub hotkeys: bool = true,
+    pub clipboard: bool = true,
+    pub update_check: bool = false
 }
 
 pub fn config_default() -> Config {
@@ -32,7 +35,8 @@ pub fn config_default() -> Config {
         language: "auto", replace_taskbar: true,
         theme: "auto", glass: "live", tint: DEFAULT_TINT, accent: "auto", style: "springy", speed: "normal",
         edge: "bottom", all_screens: true, hide: "never", reserve_space: true, magnify: true,
-        pins: Vec.new<str>(), hidden_apps: Vec.new<str>(), order: Vec.new<str>()
+        pins: Vec.new<str>(), hidden_apps: Vec.new<str>(), order: Vec.new<str>(),
+        hotkeys: true, clipboard: true, update_check: false
     }
 }
 
@@ -153,6 +157,15 @@ priv fn apply(mut c: Config, section: str, key: str, val: str) -> bool {
         }
         if key == "replace_taskbar" {
             if parse_bool(val) is .Some(b) { c.replace_taskbar = b; return true } else { return false }
+        }
+        if key == "hotkeys" {
+            if parse_bool(val) is .Some(b) { c.hotkeys = b; return true } else { return false }
+        }
+        if key == "clipboard" {
+            if parse_bool(val) is .Some(b) { c.clipboard = b; return true } else { return false }
+        }
+        if key == "update_check" {
+            if parse_bool(val) is .Some(b) { c.update_check = b; return true } else { return false }
         }
         return true
     }
@@ -277,4 +290,92 @@ test "config helpers map theme and language" {
     assert config_locale(d, LOCALE_PL) == LOCALE_ZH
     assert config_locale(config_default(), LOCALE_PL) == LOCALE_PL
     assert config_edge(Config { edge: "top", ..config_default() }) is .Top
+}
+
+/// Value of one settings key as shown in the settings panel.
+pub fn config_get(c: Config, key: str) -> str {
+    if key == "edge" { return c.edge.clone() }
+    if key == "hide" { return c.hide.clone() }
+    if key == "theme" { return c.theme.clone() }
+    if key == "glass" { return c.glass.clone() }
+    if key == "accent" { return c.accent.clone() }
+    if key == "style" { return c.style.clone() }
+    if key == "speed" { return c.speed.clone() }
+    if key == "language" { return c.language.clone() }
+    if key == "tint" { return std.text.show(c.tint) }
+    if key == "all_screens" { return bool_word(c.all_screens) }
+    if key == "reserve_space" { return bool_word(c.reserve_space) }
+    if key == "magnify" { return bool_word(c.magnify) }
+    if key == "replace_taskbar" { return bool_word(c.replace_taskbar) }
+    if key == "hotkeys" { return bool_word(c.hotkeys) }
+    if key == "clipboard" { return bool_word(c.clipboard) }
+    if key == "update_check" { return bool_word(c.update_check) }
+    "-"
+}
+
+priv fn bool_word(b: bool) -> str {
+    if b { "on" } else { "off" }
+}
+
+fn toggle(b: bool) -> bool { !b }
+
+/// Cycle a setting to its next value. Unknown keys and action rows are unchanged.
+pub fn config_cycle(move c: Config, key: str) -> Config {
+    if key == "edge" { return Config { edge: if c.edge == "top" { "bottom" } else { "top" }, ..c } }
+    if key == "hide" {
+        let n = if c.hide == "never" { "always" } else { if c.hide == "always" { "when_reaches" } else { "never" } }
+        return Config { hide: n.clone(), ..c }
+    }
+    if key == "theme" {
+        let n = if c.theme == "auto" { "dark" } else { if c.theme == "dark" { "light" } else { "auto" } }
+        return Config { theme: n.clone(), ..c }
+    }
+    if key == "glass" {
+        let n = if c.glass == "live" { "wallpaper" } else { if c.glass == "wallpaper" { "solid" } else { "live" } }
+        return Config { glass: n.clone(), ..c }
+    }
+    if key == "style" { return Config { style: if c.style == "springy" { "calm" } else { "springy" }, ..c } }
+    if key == "speed" {
+        let n = if c.speed == "relaxed" { "normal" } else { if c.speed == "normal" { "snappy" } else { "relaxed" } }
+        return Config { speed: n.clone(), ..c }
+    }
+    if key == "language" {
+        let n = if c.language == "auto" { "en" } else { if c.language == "en" { "zh" } else { if c.language == "zh" { "pl" } else { "auto" } } }
+        return Config { language: n.clone(), ..c }
+    }
+    if key == "tint" {
+        let n = c.tint + 0.1f32
+        return Config { tint: if n > 0.96f32 { 0.42f32 } else { n }, ..c }
+    }
+    if key == "all_screens" { return Config { all_screens: toggle(c.all_screens), ..c } }
+    if key == "reserve_space" { return Config { reserve_space: toggle(c.reserve_space), ..c } }
+    if key == "magnify" { return Config { magnify: toggle(c.magnify), ..c } }
+    if key == "replace_taskbar" { return Config { replace_taskbar: toggle(c.replace_taskbar), ..c } }
+    if key == "hotkeys" { return Config { hotkeys: toggle(c.hotkeys), ..c } }
+    if key == "clipboard" { return Config { clipboard: toggle(c.clipboard), ..c } }
+    if key == "update_check" { return Config { update_check: toggle(c.update_check), ..c } }
+    c.clone()
+}
+
+pub fn config_values(c: Config) -> Vec<str> {
+    let rows = settings_rows()
+    let out = Vec.new<str>()
+    for i in 0..rows.len() { out.push(config_get(c, rows[i].key)) }
+    out
+}
+
+test "settings cycle edits values and preserves others" {
+    let c = config_default()
+    let c2 = config_cycle(c.clone(), "edge")
+    assert c2.edge == "top" && c2.theme == "auto"
+    let c3 = config_cycle(c2.clone(), "theme")
+    assert c3.theme == "dark"
+    let c4 = config_cycle(c3.clone(), "hotkeys")
+    assert c4.hotkeys != c3.hotkeys
+    let c5 = config_cycle(c4.clone(), "tint")
+    assert c5.tint > c4.tint
+    assert config_get(c5, "edge") == "top"
+    assert config_get(c5, "nonsense") == "-"
+    assert config_values(c5).len() == settings_rows().len()
+    assert config_cycle(c5.clone(), "about").theme == c5.theme
 }

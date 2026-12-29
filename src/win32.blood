@@ -166,6 +166,32 @@ extern service SmoothC {
     fn start_app_target(i: i32, buf: [u16]) -> i32 = "sn_start_app_target";
     fn stats_packed() -> u64 = "sn_stats_packed";
     fn running_wine() -> i32 = "sn_running_wine";
+    fn activate(hwnd: u64) = "sn_activate";
+    fn hook_keys(enable: i32) -> i32 = "sn_hook_keys";
+    fn hook_active() -> i32 = "sn_hook_active";
+    fn key_down(vk: i32) -> i32 = "sn_key_down";
+    fn clipboard_listen(hwnd: u64, enable: i32) -> i32 = "sn_clipboard_listen";
+    fn clipboard_read_text(buf: [u16]) -> u64 = "sn_clipboard_read_text";
+    fn clipboard_write_text(@ptr text: [u16]) -> i32 = "sn_clipboard_write_text";
+    fn clipboard_read_files(buf: [u16]) -> u64 = "sn_clipboard_read_files";
+    fn clipboard_write_files(@ptr list: [u16]) -> i32 = "sn_clipboard_write_files";
+    fn clipboard_has_image() -> i32 = "sn_clipboard_has_image";
+    fn clipboard_save_image(@ptr path: [u16]) -> i32 = "sn_clipboard_save_image";
+    fn clipboard_write_image(@ptr path: [u16]) -> i32 = "sn_clipboard_write_image";
+    fn screenshot_select() -> i32 = "sn_screenshot_select";
+    fn shot_x() -> i32 = "sn_shot_x";
+    fn shot_y() -> i32 = "sn_shot_y";
+    fn shot_w() -> i32 = "sn_shot_w";
+    fn shot_h() -> i32 = "sn_shot_h";
+    fn screenshot_capture(x: i32, y: i32, w: i32, h: i32, @ptr path: [u16], note: i32) -> i32 = "sn_screenshot_capture";
+    fn thumb_add(dest: u64, src: u64, x: i32, y: i32, w: i32, h: i32) -> i32 = "sn_thumb_add";
+    fn thumb_clear() = "sn_thumb_clear";
+    fn http_download(@ptr url: [u16], @ptr path: [u16]) -> i32 = "sn_http_download";
+    fn sha256_file(@ptr path: [u16], buf: [u16], cap: i32) -> i32 = "sn_sha256_file";
+    fn file_replace(@ptr from: [u16], @ptr to: [u16]) -> i32 = "sn_file_replace";
+    fn steam_games_refresh() -> i32 = "sn_steam_games_refresh";
+    fn steam_game_name(i: i32, buf: [u16]) -> i32 = "sn_steam_game_name";
+    fn steam_game_target(i: i32, buf: [u16]) -> i32 = "sn_steam_game_target";
 }
 
 extern service User32 {
@@ -241,6 +267,16 @@ pub const WS_EX_NOACTIVATE: u32 = 0x08000000u32
 pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x00200000u32
 pub const WS_EX_LAYERED: u32 = 0x00080000u32
 pub const WM_MOUSELEAVE: u32 = 0x02A3u32
+pub const WM_KEYDOWN: u32 = 0x0100u32
+pub const WM_CHAR: u32 = 0x0102u32
+pub const WM_CLIPBOARDUPDATE: u32 = 0x031Du32
+pub const VK_UP: u64 = 0x26u64
+pub const VK_DOWN: u64 = 0x28u64
+pub const VK_RETURN: u64 = 0x0Du64
+pub const VK_ESCAPE: u64 = 0x1Bu64
+pub const VK_DELETE: u64 = 0x2Eu64
+pub const VK_BACK: u64 = 0x08u64
+pub const VK_TAB: u64 = 0x09u64
 pub const WM_POWERBROADCAST: u32 = 0x0218u32
 pub const WM_SETTINGCHANGE: u32 = 0x001Au32
 pub const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320u32
@@ -372,6 +408,14 @@ fn wndproc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 {
             SmoothC.event_push(WM_TIMER.to_u64(), wp, 0u64, 0u64)
             return 0i64
         }
+        if msg == WM_KEYDOWN || msg == WM_CHAR {
+            SmoothC.event_push(msg.to_u64(), wp, 0u64, 0u64)
+            return 0i64
+        }
+        if msg == WM_CLIPBOARDUPDATE {
+            SmoothC.event_push(0x9106u64, 0u64, 0u64, 0u64)
+            return 0i64
+        }
         if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SHOW_BAR || msg == WM_POWERBROADCAST || msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == 0x8007u32 || msg == 0x8008u32 || msg == 0x8009u32 {
             SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
             return 0i64
@@ -483,7 +527,7 @@ pub fn taskbar_cover_again() -> bool needs { smooth_next.SmoothC, std.sys.Env, s
 
 pub fn stats_line() -> str needs { smooth_next.SmoothC } {
     let p = SmoothC.stats_packed()
-    let s = "Smooth Next 0.3.0 stats: wakeups="
+    let s = "Smooth Next 0.3.1 stats: wakeups="
     s.push(std.text.show(p >> 32u32))
     s.push(" repaints=")
     s.push(std.text.show(p & 0xFFFFFFFFu64))
@@ -776,6 +820,209 @@ fn make_fly_data(snap: Snapshot, menu_items: Vec<MenuItem>, app_names: Vec<str>,
     d
 }
 
+priv fn append_ascii(mut s: str, ch: u32) {
+    if ch >= 32u32 && ch < 127u32 {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(ch.to_u8())
+        s.push(std.text.from_utf8(std.bytes.Bytes.into_vec(move b)) ?? "")
+    }
+}
+
+fn build_panel_data(cfg: Config, snap: Snapshot, flyout: u32, query: str, entries: Vec<LaunchEntry>, selected: i32, clips: Vec<ClipItem>, set_rows: Vec<SettingRow>, sw: Switcher, appear: f32, msg: str) -> PanelData {
+    let d = PanelData.new()
+    d.locale = snap.locale
+    d.accent = snap.accent
+    d.light = snap.light
+    d.transparent = snap.transparent
+    d.tint = snap.tint
+    d.appear = appear
+    d.selected = selected
+    if flyout == FLYOUT_LAUNCHER {
+        d.title = "Search apps"
+        d.query = query.clone()
+        d.entries = entries.clone()
+        d.subtitle = msg.clone()
+    } else {
+        if flyout == FLYOUT_SWITCHER {
+            d.title = "Switch windows"
+            d.switch_vis = switcher_visible_list(sw.clone())
+            d.subtitle = "Type to filter - 1-9 to jump - Delete to close - Esc to cancel"
+        } else {
+            if flyout == FLYOUT_CLIPBOARD {
+                d.title = "Clipboard history"
+                d.clips = clips.clone()
+                d.query = query.clone()
+                d.subtitle = "Enter pastes - Tab pins - Delete removes - Esc closes"
+            } else {
+                d.title = "Settings"
+                d.settings = set_rows.clone()
+                d.values = config_values(cfg)
+                d.subtitle = msg.clone()
+            }
+        }
+    }
+    d
+}
+
+fn switcher_visible_list(s: Switcher) -> Vec<SwitchEntry> {
+    switcher_visible(s)
+}
+
+fn clip_copy_pub(c: ClipItem) -> ClipItem {
+    ClipItem { kind: c.kind, text: c.text.clone(), stamp: c.stamp, pinned: c.pinned, signature: c.signature }
+}
+
+fn str_cat(a: str, b: str) -> str {
+    let s = a.clone()
+    s.push(b)
+    s
+}
+
+fn build_launcher(query: str) -> Vec<LaunchEntry> needs { smooth_next.SmoothC } {
+    let out = Vec.new<LaunchEntry>()
+    let n = SmoothC.start_apps_refresh()
+    for i in 0..n {
+        let nb = Vec.filled<u16>(128u64, 0u16)
+        let tb = Vec.filled<u16>(400u64, 0u16)
+        defer keep(nb)
+        defer keep(tb)
+        let _ = SmoothC.start_app_name(i, nb.view_of())
+        let _ = SmoothC.start_app_target(i, tb.view_of())
+        let nm = from_wide(nb)
+        let tg = from_wide(tb)
+        if nm != "" { out.push(LaunchEntry { kind: LK_APP, title: nm, subtitle: "Application", target: tg, icon: 0u64 }) }
+    }
+    let sn = SmoothC.steam_games_refresh()
+    for i in 0..sn {
+        let nb = Vec.filled<u16>(128u64, 0u16)
+        let tb = Vec.filled<u16>(128u64, 0u16)
+        defer keep(nb)
+        defer keep(tb)
+        let _ = SmoothC.steam_game_name(i, nb.view_of())
+        let _ = SmoothC.steam_game_target(i, tb.view_of())
+        let nm = from_wide(nb)
+        let tg = from_wide(tb)
+        if nm != "" { out.push(LaunchEntry { kind: LK_STEAM, title: nm, subtitle: "Steam game", target: tg, icon: 0u64 }) }
+    }
+    let qa = quick_add(query)
+    if qa.kind == QA_MATH {
+        let title = "= "
+        title.push(qa.result)
+        let target = "calc:"
+        target.push(qa.result)
+        out.push(LaunchEntry { kind: LK_COMMAND, title: title, subtitle: "Calculator", target: target, icon: 0u64 })
+    } else {
+        if qa.kind == QA_TIMER {
+            let title = "Start timer "
+            title.push(qa.arg)
+            title.push(" min")
+            let target = "timer:"
+            target.push(qa.arg)
+            out.push(LaunchEntry { kind: LK_COMMAND, title: title, subtitle: "Timer", target: target, icon: 0u64 })
+        } else {
+            if qa.kind == QA_YT || qa.kind == QA_CH || qa.kind == QA_WEB {
+                let q2 = query.trim()
+                if q2 != "" {
+                    let title = "Search: "
+                    title.push(qa.arg)
+                    out.push(LaunchEntry { kind: LK_COMMAND, title: title, subtitle: qa.result, target: qa.url, icon: 0u64 })
+                }
+            }
+        }
+    }
+    let res = filter_entries(move out, query)
+    // Without a query, keep the list to the first screen.
+    if query.trim() == "" && res.len() > 8u64 {
+        let cut = Vec.new<LaunchEntry>()
+        for i in 0..8u64 { cut.push(entry_clone(res[i])) }
+        return cut
+    }
+    res
+}
+
+priv fn entry_clone(e: LaunchEntry) -> LaunchEntry {
+    LaunchEntry { kind: e.kind, title: e.title.clone(), subtitle: e.subtitle.clone(), target: e.target.clone(), icon: e.icon }
+}
+
+fn launch_entry(e: LaunchEntry) needs { smooth_next.SmoothC } {
+    let t = e.target.clone()
+    let l = lower_key(t)
+    if e.kind == LK_COMMAND && l.starts_with("calc:") {
+        let val = t[5u64..t.len()].clone()
+        let w = wide(val)
+        defer keep(w)
+        let _ = SmoothC.clipboard_write_text(w.view_of())
+        return
+    }
+    if e.kind == LK_COMMAND && l.starts_with("timer:") {
+        // A modal timer would block the shell; open Windows' clock/alarms instead.
+        let u = wide("ms-clock:")
+        defer keep(u)
+        let _ = SmoothC.open_uri(u.view_of())
+        return
+    }
+    let verb = wide("open")
+    let target = wide(t)
+    let args = wide("")
+    defer keep(verb)
+    defer keep(target)
+    defer keep(args)
+    if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("steam://") || l.starts_with("ms-") {
+        let _ = SmoothC.open_uri(target.view_of())
+    } else {
+        SmoothC.shell_execute(verb.view_of(), target.view_of(), args.view_of())
+    }
+}
+
+fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.sys.Fs } {
+    let d = data_dir()
+    if d == "" { return "No data folder" }
+    let ud = win_join(d, "update")
+    let _ = try { std.sys.Fs.make_dir_all(ud)?; true } catch { std.sys.IoError { .. } => false }
+    let base = std.sys.Env.var("SMOOTH_NEXT_UPDATE_API") ?? "https://api.github.com/repos/YoouC1/smooth-next/releases/latest"
+    let jp = win_join(ud, "release.json")
+    let uw = wide(base)
+    let jw = wide(jp)
+    defer keep(uw)
+    defer keep(jw)
+    if SmoothC.http_download(uw.view_of(), jw.view_of()) == 0 { return "Update check failed (network)" }
+    let text = try { std.sys.Fs.read_text(jp)? } catch { std.sys.IoError { .. } => config_defaults_text(), std.Malformed => config_defaults_text() }
+    let info = match parse_release(text) {
+        .Some(i) => i,
+        .None => return "No release information found"
+    }
+    if !version_newer(info.tag, "0.3.1") { return str_cat("Up to date: ", "0.3.1") }
+    let ep = win_join(ud, "smooth.exe.new")
+    let sp = win_join(ud, "SHA256SUMS.txt")
+    let ew = wide(info.exe_url)
+    let epw = wide(ep)
+    let sw = wide(info.sums_url)
+    let spw = wide(sp)
+    defer keep(ew)
+    defer keep(epw)
+    defer keep(sw)
+    defer keep(spw)
+    if SmoothC.http_download(ew.view_of(), epw.view_of()) == 0 { return "Download failed" }
+    if SmoothC.http_download(sw.view_of(), spw.view_of()) == 0 { return "Checksum list download failed" }
+    let sums = try { std.sys.Fs.read_text(sp)? } catch { std.sys.IoError { .. } => config_defaults_text(), std.Malformed => config_defaults_text() }
+    let expected = match parse_checksum(sums, "smooth.exe") {
+        .Some(h) => h,
+        .None => return "Checksum missing from SHA256SUMS.txt"
+    }
+    let hb = Vec.filled<u16>(80u64, 0u16)
+    defer keep(hb)
+    if SmoothC.sha256_file(epw.view_of(), hb.view_of(), 80i32) == 0 { return "Could not hash download" }
+    let actual = from_wide(hb)
+    if !checksum_matches(expected, actual) { return "Checksum mismatch: update rejected" }
+    let st = win_join(ud, "state.txt")
+    let body = "staged\n"
+    body.push(info.tag.clone())
+    let _ = try { std.sys.Fs.write(st, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
+    let msg = "Update staged: "
+    msg.push(info.tag)
+    msg
+}
+
 // ---------------------------------------------------------------- live layers
 
 pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User32, smooth_next.Kernel32, smooth_next.Syms, smooth_next.TaskbarOs, std.sys.Env, std.sys.Fs } {
@@ -910,6 +1157,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         SmoothC.audio_set_hwnd(hwnd)
         let _ = SmoothC.shell_hook(hwnd)
         let _ = SmoothC.win_event_hook(hwnd)
+        let _ = SmoothC.hook_keys(if cfg.hotkeys && !trial && cfg.replace_taskbar { 1i32 } else { 0i32 })
+        if cfg.clipboard { let _ = SmoothC.clipboard_listen(hwnd, 1i32) }
         let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
         let _ = User32.update_window(hwnd)
 
@@ -946,6 +1195,18 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let cur_bar_w = g0.bar_w
         let cur_bar_h = g0.bar_h
         let first = true
+        let launcher_q = ""
+        let launcher_list = Vec.new<LaunchEntry>()
+        let launcher_sel = 0i32
+        let clip_items = Vec.new<ClipItem>()
+        let clip_q = ""
+        let clip_cat = 0u32
+        let clip_sel = 0i32
+        let set_rows = settings_rows()
+        let set_sel = 0i32
+        let set_msg = ""
+        let sw = switcher_open(Vec.new<SwitchEntry>(), 0u64)
+        let sw_show = false
 
         let st0 = SystemTime { year: 2026u16, month: 1u16, day_of_week: 0u16, day: 1u16, hour: 0u16, minute: 0u16, second: 0u16, ms: 0u16 }
         Kernel32.get_local_time(mut st0)
@@ -988,6 +1249,260 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 let ea = SmoothC.event_a()
                 let eb = SmoothC.event_b()
                 let now = std.perf.now_ns()
+                if code >= 0x9100u64 && code <= 0x9106u64 || code == WM_KEYDOWN.to_u64() || code == WM_CHAR.to_u64() {
+                    if code == 0x9101u64 {
+                        if flyout == FLYOUT_LAUNCHER { flyout = FLYOUT_NONE } else {
+                            flyout = FLYOUT_LAUNCHER
+                            launcher_q = ""
+                            launcher_list = build_launcher("")
+                            launcher_sel = 0i32
+                            SmoothC.activate(hwnd)
+                        }
+                        dirty = true
+                    } else {
+                        if code == 0x9102u64 {
+                            if ea == 1u64 {
+                                if !sw_show {
+                                    let se = Vec.new<SwitchEntry>()
+                                    for i in 0..rows.len() {
+                                        se.push(SwitchEntry { hwnd: rows[i].hwnd, title: rows[i].title.clone(), exe: rows[i].exe.clone(), icon: rows[i].icon })
+                                    }
+                                    sw = switcher_open(se, SmoothC.foreground())
+                                    sw_show = true
+                                    flyout = FLYOUT_SWITCHER
+                                    SmoothC.activate(hwnd)
+                                } else {
+                                    sw = switcher_move(sw.clone(), 1i32)
+                                }
+                                dirty = true
+                            } else {
+                                if sw_show {
+                                    let cm = switcher_commit(sw.clone())
+                                    sw = cm.1
+                                    if cm.0 != 0u64 { SmoothC.window_focus_hwnd(cm.0) }
+                                    sw_show = false
+                                    flyout = FLYOUT_NONE
+                                    dirty = true
+                                }
+                            }
+                        } else {
+                            if code == 0x9103u64 {
+                                if flyout == FLYOUT_CLIPBOARD { flyout = FLYOUT_NONE } else {
+                                    flyout = FLYOUT_CLIPBOARD
+                                    clip_sel = 0i32
+                                    clip_q = ""
+                                    SmoothC.activate(hwnd)
+                                }
+                                dirty = true
+                            } else {
+                                if code == 0x9104u64 {
+                                    if SmoothC.screenshot_select() != 0 {
+                                        let d = data_dir()
+                                        if d != "" {
+                                            let sd = win_join(d, "Screenshots")
+                                            let _ = try { std.sys.Fs.make_dir_all(sd)?; true } catch { std.sys.IoError { .. } => false }
+                                            let stamp = std.perf.now_ns() / 1000000u64
+                                            let fp = win_join(sd, shot_file_name(stamp))
+                                            let pw = wide(fp)
+                                            defer keep(pw)
+                                            let mode = SmoothC.screenshot_capture(SmoothC.shot_x(), SmoothC.shot_y(), SmoothC.shot_w(), SmoothC.shot_h(), pw.view_of(), 0i32)
+                                            if mode > 0 {
+                                                set_msg = "Screenshot saved"
+                                                clip_items = history_push(clip_items, fp, stamp)
+                                            } else {
+                                                set_msg = "Screenshot copied"
+                                            }
+                                        }
+                                    }
+                                    dirty = true
+                                } else {
+                                    if code == 0x9106u64 {
+                                        let cb = Vec.filled<u16>(16384u64, 0u16)
+                                        defer keep(cb)
+                                        let nfiles = SmoothC.clipboard_read_files(cb.view_of())
+                                        let txt = if nfiles > 0u64 { from_wide(cb) } else {
+                                            let tb = Vec.filled<u16>(16384u64, 0u16)
+                                            defer keep(tb)
+                                            let _ = SmoothC.clipboard_read_text(tb.view_of())
+                                            from_wide(tb)
+                                        }
+                                        let stamp = std.perf.now_ns() / 1000000u64
+                                        if acceptable(txt, false) {
+                                            clip_items = history_push(clip_items, txt, stamp)
+                                        } else {
+                                            if SmoothC.clipboard_has_image() != 0 {
+                                                let d = data_dir()
+                                                if d != "" {
+                                                    let fname = "clip-"
+                                                    fname.push(std.text.show(stamp))
+                                                    fname.push(".bmp")
+                                                    let fp = win_join(d, fname)
+                                                    let pw = wide(fp)
+                                                    defer keep(pw)
+                                                    if SmoothC.clipboard_save_image(pw.view_of()) != 0 {
+                                                        clip_items = history_push(clip_items, fp, stamp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        dirty = true
+                                    } else {
+                                        if code == WM_KEYDOWN.to_u64() {
+                                            let vk = ea
+                                            if flyout >= FLYOUT_LAUNCHER {
+                                                if vk == VK_ESCAPE {
+                                                    flyout = FLYOUT_NONE
+                                                    sw_show = false
+                                                } else {
+                                                    if flyout == FLYOUT_LAUNCHER {
+                                                        if vk == VK_DOWN { launcher_sel = nav_index(launcher_sel, launcher_list.len(), NAV_DOWN) }
+                                                        else {
+                                                            if vk == VK_UP { launcher_sel = nav_index(launcher_sel, launcher_list.len(), NAV_UP) }
+                                                            else {
+                                                                if vk == VK_RETURN {
+                                                                    launcher_sel = nav_index(launcher_sel, launcher_list.len(), NAV_ENTER)
+                                                                    if launcher_sel >= 0i32 && launcher_sel.to_u64() < launcher_list.len() {
+                                                                        launch_entry(entry_clone(launcher_list[launcher_sel.to_u64()]))
+                                                                    }
+                                                                    flyout = FLYOUT_NONE
+                                                                } else {
+                                                                    if vk == VK_BACK && launcher_q.len() > 0u64 {
+                                                                        launcher_q = launcher_q[0u64..launcher_q.len() - 1u64].clone()
+                                                                        launcher_list = build_launcher(launcher_q)
+                                                                        launcher_sel = 0i32
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else {
+                                                        if flyout == FLYOUT_SWITCHER {
+                                                            if vk >= 49u64 && vk <= 57u64 {
+                                                                let j = digit_jump(vk.to_u8(), switcher_visible_list(sw.clone()).len())
+                                                                if j >= 0i32 { sw = switcher_move(sw.clone(), j - sw.selected); sw.selected = j }
+                                                            } else {
+                                                                if vk == VK_DELETE { sw = switcher_drop_selected(sw.clone()) }
+                                                                else {
+                                                                    if vk == VK_RETURN {
+                                                                        let cm = switcher_commit(sw.clone())
+                                                                        sw = cm.1
+                                                                        if cm.0 != 0u64 { SmoothC.window_focus_hwnd(cm.0) }
+                                                                        sw_show = false
+                                                                        flyout = FLYOUT_NONE
+                                                                    } else {
+                                                                        if vk == VK_BACK { sw = switcher_backspace(sw.clone()) }
+                                                                    }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            if flyout == FLYOUT_CLIPBOARD {
+                                                                let visc = history_filter(clip_items.clone(), clip_cat, clip_q)
+                                                                if vk == VK_DOWN { clip_sel = nav_index(clip_sel, visc.len(), NAV_DOWN) }
+                                                                else {
+                                                                    if vk == VK_UP { clip_sel = nav_index(clip_sel, visc.len(), NAV_UP) }
+                                                                    else {
+                                                                        if vk == VK_BACK && clip_q.len() > 0u64 {
+                                                                            clip_q = clip_q[0u64..clip_q.len() - 1u64].clone()
+                                                                            clip_sel = 0i32
+                                                                        } else {
+                                                                            if vk == VK_TAB && clip_sel.to_u64() < visc.len() {
+                                                                                clip_items = history_toggle_pin(clip_items, visc[clip_sel.to_u64()].signature)
+                                                                            } else {
+                                                                                if vk == VK_DELETE && clip_sel.to_u64() < visc.len() {
+                                                                                    clip_items = history_delete(clip_items, visc[clip_sel.to_u64()].signature)
+                                                                                    if clip_sel.to_u64() >= visc.len() - 1u64 && clip_sel > 0i32 { clip_sel = clip_sel - 1i32 }
+                                                                                } else {
+                                                                                    if vk == VK_RETURN && clip_sel.to_u64() < visc.len() {
+                                                                                        let it = visc[clip_sel.to_u64()]
+                                                                                        if it.kind == CB_IMAGE {
+                                                                                            let w = wide(it.text)
+                                                                                            defer keep(w)
+                                                                                            let _ = SmoothC.clipboard_write_image(w.view_of())
+                                                                                        } else {
+                                                                                            if it.kind == CB_FILE {
+                                                                                                let w = wide(it.text)
+                                                                                                defer keep(w)
+                                                                                                let _ = SmoothC.clipboard_write_files(w.view_of())
+                                                                                            } else {
+                                                                                                let w = wide(it.text)
+                                                                                                defer keep(w)
+                                                                                                let _ = SmoothC.clipboard_write_text(w.view_of())
+                                                                                            }
+                                                                                        }
+                                                                                        flyout = FLYOUT_NONE
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            } else {
+                                                                if flyout == FLYOUT_SETTINGS {
+                                                                    if vk == VK_DOWN { set_sel = nav_index(set_sel, set_rows.len(), NAV_DOWN) }
+                                                                    else {
+                                                                        if vk == VK_UP { set_sel = nav_index(set_sel, set_rows.len(), NAV_UP) }
+                                                                        else {
+                                                                            if vk == VK_RETURN && set_sel.to_u64() < set_rows.len() {
+                                                                                let key = set_rows[set_sel.to_u64()].key.clone()
+                                                                                if key == "check_update" {
+                                                                                    set_msg = check_update_text()
+                                                                                } else {
+                                                                                    if key == "about" {
+                                                                                        set_msg = "Smooth Next 0.4.0 - GPL-3.0-only"
+                                                                                    } else {
+                                                                                        cfg = config_cycle(cfg, key)
+                                                                                        let _ = save_config(cfg)
+                                                                                        edge = edge_choice(cfg)
+                                                                                        hide_mode = hide_choice(cfg)
+                                                                                        motion = motion_for(cfg)
+                                                                                        locale = config_locale(cfg, system_locale())
+                                                                                        accent = accent_for(cfg)
+                                                                                        let dark2 = config_is_dark(cfg, SmoothC.apps_light_theme() != 0)
+                                                                                        snap.tint = cfg.tint
+                                                                                        snap.locale = locale
+                                                                                        snap.accent = accent
+                                                                                        snap.light = !dark2
+                                                                                        snap.transparent = SmoothC.transparency_enabled() != 0
+                                                                                        let _ = SmoothC.set_window_dark(hwnd, if dark2 { 1i32 } else { 0i32 })
+                                                                                        let _ = SmoothC.hook_keys(if cfg.hotkeys && !trial && cfg.replace_taskbar { 1i32 } else { 0i32 })
+                                                                                        if cfg.clipboard { let _ = SmoothC.clipboard_listen(hwnd, 1i32) } else { let _ = SmoothC.clipboard_listen(hwnd, 0i32) }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            dirty = true
+                                        } else {
+                                            if code == WM_CHAR.to_u64() {
+                                                let ch = ea.to_u32()
+                                                if flyout == FLYOUT_LAUNCHER && ch >= 32u32 && ch != 127u32 {
+                                                    append_ascii(mut launcher_q, ch)
+                                                    launcher_list = build_launcher(launcher_q)
+                                                    launcher_sel = 0i32
+                                                } else {
+                                                    if flyout == FLYOUT_CLIPBOARD && ch >= 32u32 && ch != 127u32 {
+                                                        append_ascii(mut clip_q, ch)
+                                                        clip_sel = 0i32
+                                                    } else {
+                                                        if flyout == FLYOUT_SWITCHER && ch >= 32u32 && ch != 127u32 {
+                                                            sw = switcher_type(sw.clone(), ch)
+                                                        }
+                                                    }
+                                                }
+                                                dirty = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 if code == WM_CLOSE.to_u64() {
                     quit = true
                 } else {
@@ -1045,6 +1560,72 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                     press = Animated.go(mut press, now, 0.0f32, motion.feedback())
                                     dragging = false
                                     dirty = true
+                                    let panel_click = false
+                                    if flyout >= FLYOUT_LAUNCHER && my >= cur_fly_y && my < cur_fly_y + cur_fly_h {
+                                        panel_click = true
+                                        let fy = my - cur_fly_y
+                                        let row = panel_row_at(cur_bar_w, dpi, fy)
+                                        if flyout == FLYOUT_LAUNCHER && row >= 0 {
+                                            launcher_sel = row
+                                            if row.to_u64() < launcher_list.len() {
+                                                launch_entry(entry_clone(launcher_list[row.to_u64()]))
+                                                flyout = FLYOUT_NONE
+                                            }
+                                        } else {
+                                            if flyout == FLYOUT_SWITCHER {
+                                                let sv = switcher_visible_list(sw.clone())
+                                                if row >= 0 && row.to_u64() < sv.len() {
+                                                    SmoothC.window_focus_hwnd(sv[row.to_u64()].hwnd)
+                                                    sw_show = false
+                                                    flyout = FLYOUT_NONE
+                                                }
+                                            } else {
+                                                if flyout == FLYOUT_CLIPBOARD && row >= 0 {
+                                                    clip_sel = row
+                                                    let visc = history_filter(clip_items.clone(), clip_cat, clip_q)
+                                                    if row.to_u64() < visc.len() {
+                                                        let it = clip_copy_pub(visc[row.to_u64()])
+                                                        if it.kind == CB_IMAGE {
+                                                            let w = wide(it.text)
+                                                            defer keep(w)
+                                                            let _ = SmoothC.clipboard_write_image(w.view_of())
+                                                        } else {
+                                                            if it.kind == CB_FILE {
+                                                                let w = wide(it.text)
+                                                                defer keep(w)
+                                                                let _ = SmoothC.clipboard_write_files(w.view_of())
+                                                            } else {
+                                                                let w = wide(it.text)
+                                                                defer keep(w)
+                                                                let _ = SmoothC.clipboard_write_text(w.view_of())
+                                                            }
+                                                        }
+                                                        flyout = FLYOUT_NONE
+                                                    }
+                                                } else {
+                                                    if flyout == FLYOUT_SETTINGS && row >= 0 && row.to_u64() < set_rows.len() {
+                                                        set_sel = row
+                                                        let key = set_rows[row.to_u64()].key.clone()
+                                                        if key != "check_update" && key != "about" {
+                                                            cfg = config_cycle(cfg, key)
+                                                            let _ = save_config(cfg)
+                                                            edge = edge_choice(cfg)
+                                                            hide_mode = hide_choice(cfg)
+                                                            motion = motion_for(cfg)
+                                                            locale = config_locale(cfg, system_locale())
+                                                            accent = accent_for(cfg)
+                                                            snap.tint = cfg.tint
+                                                            snap.locale = locale
+                                                            snap.accent = accent
+                                                            snap.light = !config_is_dark(cfg, SmoothC.apps_light_theme() != 0)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        dirty = true
+                                    }
+                                    if !panel_click {
                                     let fly_hit = flyout != 0u32 && my >= cur_fly_y && my < cur_fly_y + cur_fly_h
                                     if fly_hit {
                                         let fy = my - cur_fly_y
@@ -1158,16 +1739,10 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                                                                     if menu_pid != 0i32 { let _ = SmoothC.process_terminate(menu_pid) }
                                                                                                 } else {
                                                                                                     if id == 20u32 {
-                                                                                                        let d = data_dir()
-                                                                                                        if d != "" {
-                                                                                                            let p = wide(config_path(d))
-                                                                                                            let verb = wide("open")
-                                                                                                            let empty = wide("")
-                                                                                                            defer keep(p)
-                                                                                                            defer keep(verb)
-                                                                                                            defer keep(empty)
-                                                                                                            SmoothC.shell_execute(verb.view_of(), p.view_of(), empty.view_of())
-                                                                                                        }
+                                                                                                        flyout = FLYOUT_SETTINGS
+                                                                                                        set_sel = 0i32
+                                                                                                        set_msg = ""
+                                                                                                        SmoothC.activate(hwnd)
                                                                                                     } else {
                                                                                                         if id == 21u32 {
                                                                                                             let t = wide("taskmgr.exe")
@@ -1297,6 +1872,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                 }
                                             }
                                         }
+                                    }
                                     }
                                 } else {
                                     if code == WM_RBUTTONUP.to_u64() {
@@ -1439,6 +2015,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                         }
                     }
                 }
+                }
             }
             if quit { break }
             let now = std.perf.now_ns()
@@ -1453,7 +2030,16 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 dirty = true
             }
 
-            let fh = if flyout != 0u32 { flyout_height(flyout, dpi, menu_items.len(), start_names.len()) } else { 0i32 }
+            let clips_vis = history_filter(clip_items.clone(), clip_cat, clip_q)
+            let fh = if flyout == FLYOUT_LAUNCHER { panel_height(FLYOUT_LAUNCHER, dpi, launcher_list.len()) } else {
+                if flyout == FLYOUT_CLIPBOARD { panel_height(FLYOUT_CLIPBOARD, dpi, clips_vis.len()) } else {
+                    if flyout == FLYOUT_SETTINGS { panel_height(FLYOUT_SETTINGS, dpi, set_rows.len()) } else {
+                        if flyout == FLYOUT_SWITCHER { panel_height(FLYOUT_SWITCHER, dpi, 0u64) } else {
+                            if flyout != 0u32 { flyout_height(flyout, dpi, menu_items.len(), start_names.len()) } else { 0i32 }
+                        }
+                    }
+                }
+            }
             let geom = scene_geom(edge, dpi, mon, snap.apps.len(), true, flyout, fh)
             if geom.win_x != cur_x || geom.win_y != cur_y || geom.win_w != cur_w || geom.win_h != cur_h {
                 cur_x = geom.win_x
@@ -1476,10 +2062,27 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 snap.press_t = press.value(now)
                 let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, 0.0f32, geom.bar_oy.to_f32(), snap)
                 let scene = DisplayList.new()
-                if flyout != 0u32 {
-                    let fd = make_fly_data(snap, menu_items, start_names, cal_year, cal_month, cal_today, appear.value(now))
-                    let fdl = render_flyout(geom.bar_w, geom.fly_h, dpi, flyout, fd)
-                    scene.append(fdl)
+                if flyout >= FLYOUT_LAUNCHER {
+                    let pd = build_panel_data(cfg, snap, flyout, if flyout == FLYOUT_LAUNCHER { launcher_q.clone() } else { clip_q.clone() }, launcher_list, if flyout == FLYOUT_LAUNCHER { launcher_sel } else { if flyout == FLYOUT_CLIPBOARD { clip_sel } else { if flyout == FLYOUT_SETTINGS { set_sel } else { sw.selected } } }, clips_vis, set_rows, sw.clone(), appear.value(now), set_msg.clone())
+                    let pdl = render_panel(geom.bar_w, geom.fly_h, dpi, flyout, pd)
+                    scene.append(pdl)
+                    if flyout == FLYOUT_SWITCHER {
+                        SmoothC.thumb_clear()
+                        let sv = switcher_visible_list(sw.clone())
+                        for i in 0..sv.len() {
+                            if i >= 3u64 { break }
+                            let r = switch_cell(geom.bar_w, dpi, i, sv.len())
+                            let _ = SmoothC.thumb_add(hwnd, sv[i].hwnd, r.x, geom.fly_y + r.y + scale_dpi(6, dpi), r.w - scale_dpi(12, dpi), r.h - scale_dpi(38, dpi))
+                        }
+                    } else {
+                        SmoothC.thumb_clear()
+                    }
+                } else {
+                    if flyout != 0u32 {
+                        let fd = make_fly_data(snap, menu_items, start_names, cal_year, cal_month, cal_today, appear.value(now))
+                        let fdl = render_flyout(geom.bar_w, geom.fly_h, dpi, flyout, fd)
+                        scene.append(fdl)
+                    }
                 }
                 scene.append(bar_dl)
                 let _ = present(hwnd, scene, gfx_ok)

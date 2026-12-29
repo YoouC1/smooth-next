@@ -24,7 +24,14 @@ startup, memory, idle CPU, frame pacing and languages, as one installable `smoot
 | `src/cli.blood` | Pure flag parser, version and help text |
 | `src/geom.blood` | Pure bar geometry and DPI scaling |
 | `src/os.blood` | OS boundary services and shell lifecycle (`start_shell`, `restore_taskbar`) |
-| `src/win32.blood` | Win32 declarations, `@c_fn` WndProc, UTF-16 helpers, live layers |
+| `src/win32.blood` | Win32 declarations, `@c_fn` WndProc, UTF-16 helpers, live layers, panel input wiring |
+| `src/calc.blood` | Calculator, natural-language quick add, usage rings |
+| `src/launcher.blood` | Launcher/settings rows, filtering, version compare |
+| `src/clipboard.blood` | Clipboard item model, categories, pins, privacy filters |
+| `src/switcher.blood` | Alt+Tab switcher model |
+| `src/screenshot.blood` | Screenshot region and annotation strokes |
+| `src/updater.blood` | Release metadata, checksum parsing, update phases |
+| `src/panels.blood` | Panel layout and rendering for launcher/switcher/clipboard/settings |
 | `src/install.blood` | Per-user install paths and live install layer |
 | `src/main.blood` | Entry point and dispatch |
 | `src/core_tests.blood` | Unit tests, including in-memory OS layers |
@@ -73,7 +80,7 @@ about 25 MB RAM, 0.4-0.9% idle CPU.
 | Idle CPU | 0.4-0.9% | <= 0.2%, 0 wakeups when nothing animates | no timers while idle; event driven |
 | Animation | 60 Hz springs | 120/240 Hz, interruptible springs, frame pacing on compositor clock | frame time histogram |
 
-Milestone 3 today: 578,048 bytes (564.5 KiB), GUI subsystem, 63 passing tests, 0 lint findings.
+Milestone 3b today: 712,192 bytes (695.5 KiB), GUI subsystem, 81 passing tests, 0 lint findings. Wine GDI-fallback smoke verified the launcher, bar and CLI; real Windows 11 DWM visuals remain unverified.
 
 ### Parity and upgrades
 
@@ -114,12 +121,16 @@ PowerShell installer, CI and release workflows.
   restart and 10-minute Explorer retry, installer shortcut icon / StartupApproved / uninstall cleanup.
 - Limits: one bar window on the primary monitor; real Windows 11 visual verification pending.
 
-### Milestone 3b - launcher and productivity (moved from the original Milestone 3 plan)
-- Start/search launcher on the Windows key: apps, settings, files, sums, shortcuts, web.
-- Alt+Tab switcher with live thumbnails (DWM thumbnails), type to filter.
-- Win+V clipboard history (texts, links, colours, files, images), search, paste back.
-- Screenshot capture into the pill, drag out, annotate.
-- Calculator, natural-language quick add, AI plan limit pills.
+### Milestone 3b - launcher and productivity (done)
+- Start/search launcher on the Windows key: installed apps, Steam games, calculator, quick timer, web/YouTube/Channel
+  shortcuts, ranked filtering.
+- Alt+Tab switcher with DWM thumbnails, type-to-filter, digits and delete.
+- Win+V clipboard history (text/links/colours/files/images), category/search filtering, pin/delete/paste, privacy
+  markers and a local-only opt-out.
+- Win+Shift+S screenshot capture with region drag, clipboard DIB and BMP save.
+- Calculator, natural-language quick add, usage rings, minimal settings panel, staged update download with SHA-256.
+- Limits: real Windows 11 keyboard hooks/DWM thumbnails and the updater apply/rollback flow were not verifiable under
+  Wine; settings UI/i18n are completed in Milestone 4.
 
 ### Milestone 4 - settings, languages, updates, benchmarks
 - Settings UI; i18n for Chinese, English and Polish with system-language detection.

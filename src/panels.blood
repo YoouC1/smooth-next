@@ -1,0 +1,204 @@
+/// Large glass panels: launcher, Alt+Tab switcher, clipboard history and settings.
+/// Pure drawing; win32.blood routes clicks and keys into these rows.
+namespace smooth_next
+
+pub const FLYOUT_LAUNCHER: u32 = 7u32
+pub const FLYOUT_SWITCHER: u32 = 8u32
+pub const FLYOUT_CLIPBOARD: u32 = 9u32
+pub const FLYOUT_SETTINGS: u32 = 10u32
+
+pub struct PanelData {
+    pub title: str,
+    pub subtitle: str,
+    pub query: str,
+    pub entries: Vec<LaunchEntry>,
+    pub selected: i32,
+    pub clips: Vec<ClipItem>,
+    pub settings: Vec<SettingRow>,
+    pub values: Vec<str>,
+    pub switch_vis: Vec<SwitchEntry>,
+    pub thumbs: Vec<Rect>,
+    pub locale: u8,
+    pub accent: Option<Color>,
+    pub light: bool,
+    pub transparent: bool,
+    pub tint: f32,
+    pub appear: f32
+}
+
+pub fn PanelData.new() -> PanelData {
+    PanelData {
+        title: "", subtitle: "", query: "",
+        entries: Vec.new<LaunchEntry>(), selected: 0i32,
+        clips: Vec.new<ClipItem>(), settings: Vec.new<SettingRow>(), values: Vec.new<str>(),
+        switch_vis: Vec.new<SwitchEntry>(), thumbs: Vec.new<Rect>(),
+        locale: LOCALE_EN, accent: Option.Some(default_accent()), light: false,
+        transparent: true, tint: DEFAULT_TINT, appear: 1.0f32
+    }
+}
+
+pub fn panel_height(kind: u32, dpi: u32, rows: u64) -> i32 {
+    let n = if rows > 8u64 { 8u64 } else { rows }
+    if kind == FLYOUT_SWITCHER { return scale_dpi(300, dpi) }
+    let base = scale_dpi(96, dpi)
+    let row = if kind == FLYOUT_SWITCHER { scale_dpi(150, dpi) } else { scale_dpi(32, dpi) }
+    let _ = row
+    base + (n.to_i32() * scale_dpi(32, dpi))
+}
+
+pub fn panel_row(w: i32, dpi: u32, idx: u64) -> Rect {
+    let m = scale_dpi(8, dpi)
+    let top = scale_dpi(64, dpi)
+    let rh = scale_dpi(32, dpi)
+    Rect { x: m, y: top + (idx.to_i32() * rh), w: w - 2 * m, h: rh }
+}
+
+pub fn panel_row_at(w: i32, dpi: u32, y: i32) -> i32 {
+    let top = scale_dpi(64, dpi)
+    let rh = scale_dpi(32, dpi)
+    if y < top { return -1i32 }
+    (y - top) / rh
+}
+
+pub fn switch_cell(w: i32, dpi: u32, idx: u64, n: u64) -> Rect {
+    let m = scale_dpi(12, dpi)
+    let top = scale_dpi(46, dpi)
+    let cols = if n <= 1u64 { 1i32 } else { if n <= 2u64 { 2i32 } else { 3i32 } }
+    let gap = scale_dpi(8, dpi)
+    let cw = (w - 2 * m - gap * (cols - 1)) / cols
+    let ch = scale_dpi(110, dpi)
+    let row = (idx / cols.to_u64()).to_i32()
+    let col = (idx % cols.to_u64()).to_i32()
+    Rect { x: m + col * (cw + gap), y: top + row * (ch + gap), w: cw, h: ch }
+}
+
+pub fn render_panel(w: i32, h: i32, dpi: u32, kind: u32, d: PanelData) -> DisplayList {
+    let out = DisplayList.new()
+    if w <= 0 || h <= 0 { return out }
+    let accent = match d.accent { .Some(c) => c, .None => default_accent() }
+    let p = palette(!d.light, accent, d.tint)
+    let radius = scale_dpi(18, dpi).to_f32()
+    let rings = shadow_rings(scale_dpi(2, dpi), 0.8f32 * d.appear.clamp(0.0f32, 1.0f32))
+    for i in 0..rings.len() {
+        let g = rings[i].0.to_f32()
+        out.fill(-g, -g + 4.0f32, w.to_f32() + 2.0f32 * g, h.to_f32() + 2.0f32 * g, radius + g, black().alpha(rings[i].1))
+    }
+    if d.transparent {
+        out.gradient(0.0f32, 0.0f32, w.to_f32(), h.to_f32(), radius, p.tint_top, p.tint_bottom)
+    } else {
+        out.fill(0.0f32, 0.0f32, w.to_f32(), h.to_f32(), radius, p.solid)
+    }
+    out.stroke(0.5f32, 0.5f32, w.to_f32() - 1.0f32, h.to_f32() - 1.0f32, radius, 1.0f32, p.rim)
+    let pad = scale_dpi(14, dpi).to_f32()
+    out.text(pad, scale_dpi(12, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(14, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_LEFT, p.text, d.title)
+    if d.query != "" {
+        let q = "\""
+        q.push(d.query)
+        q.push("\"")
+        out.text(pad, scale_dpi(34, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(20, dpi).to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.accent, q)
+    }
+    if kind == FLYOUT_LAUNCHER {
+        if d.entries.len() == 0u64 {
+            out.text(pad, scale_dpi(70, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, tr(d.locale, "no_apps"))
+        }
+        for i in 0..d.entries.len() {
+            if i >= 8u64 { break }
+            let r = panel_row(w, dpi, i)
+            let sel = d.selected == i.to_i32()
+            if sel { out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), p.accent.alpha(0.30f32)) }
+            else { out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), p.card.alpha(0.45f32)) }
+            if d.entries[i].icon != 0u64 {
+                out.icon(r.x.to_f32() + scale_dpi(4, dpi).to_f32(), r.y.to_f32() + scale_dpi(2, dpi).to_f32(), scale_dpi(26, dpi).to_f32(), d.entries[i].icon)
+            }
+            out.text(r.x.to_f32() + scale_dpi(34, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(40, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, d.entries[i].title)
+            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(8, dpi).to_f32(), r.h.to_f32(), scale_dpi(9, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_RIGHT, p.dim, d.entries[i].subtitle)
+        }
+    } else {
+        if kind == FLYOUT_SWITCHER {
+            let n = d.switch_vis.len()
+            for i in 0..n {
+                if i >= 6u64 { break }
+                let r = switch_cell(w, dpi, i, n)
+                let sel = d.selected == i.to_i32()
+                out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), scale_dpi(10, dpi).to_f32(), if sel { p.accent.alpha(0.35f32) } else { p.card.alpha(0.5f32) })
+                // Thumbnail area: DWM draws live pixels; fall back to the app icon.
+                if i < d.thumbs.len() {
+                    let t = d.thumbs[i]
+                    out.fill(t.x.to_f32(), t.y.to_f32(), t.w.to_f32(), t.h.to_f32(), scale_dpi(8, dpi).to_f32(), p.solid.alpha(0.6f32))
+                }
+                if d.switch_vis[i].icon != 0u64 {
+                    out.icon(r.x.to_f32() + r.w.to_f32() * 0.5f32 - scale_dpi(16, dpi).to_f32(), r.y.to_f32() + scale_dpi(26, dpi).to_f32(), scale_dpi(32, dpi).to_f32(), d.switch_vis[i].icon)
+                }
+                let maxc = 24u64
+                let t = if d.switch_vis[i].title.len() > maxc { d.switch_vis[i].title[0u64..maxc].clone() } else { d.switch_vis[i].title.clone() }
+                out.text(r.x.to_f32() + scale_dpi(6, dpi).to_f32(), r.y.to_f32() + r.h.to_f32() - scale_dpi(28, dpi).to_f32(), r.w.to_f32() - scale_dpi(12, dpi).to_f32(), scale_dpi(24, dpi).to_f32(), scale_dpi(10, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_CENTER, p.text, t)
+            }
+        } else {
+            if kind == FLYOUT_CLIPBOARD {
+                if d.clips.len() == 0u64 {
+                    out.text(pad, scale_dpi(70, dpi).to_f32(), w.to_f32() - 2.0f32 * pad, scale_dpi(24, dpi).to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.dim, "Clipboard history is empty")
+                }
+                for i in 0..d.clips.len() {
+                    if i >= 8u64 { break }
+                    let r = panel_row(w, dpi, i)
+                    let sel = d.selected == i.to_i32()
+                    out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), if sel { p.accent.alpha(0.30f32) } else { p.card.alpha(0.45f32) })
+                    let text = d.clips[i].text.clone()
+                    if text.len() > 80u64 { text = text[0u64..80u64].clone() }
+                    if d.clips[i].kind == CB_COLOR {
+                        out.fill(r.x.to_f32() + scale_dpi(6, dpi).to_f32(), r.y.to_f32() + scale_dpi(8, dpi).to_f32(), scale_dpi(16, dpi).to_f32(), scale_dpi(16, dpi).to_f32(), scale_dpi(4, dpi).to_f32(), parse_hex(d.clips[i].text) ?? p.accent)
+                    }
+                    out.text(r.x.to_f32() + scale_dpi(30, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(90, dpi).to_f32(), r.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, text)
+                    let meta = category_label(d.clips[i].kind)
+                    let pin_s = if d.clips[i].pinned { " *" } else { "" }
+                    let label = meta.clone()
+                    label.push(pin_s)
+                    out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(8, dpi).to_f32(), r.h.to_f32(), scale_dpi(9, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_RIGHT, p.dim, label)
+                }
+            } else {
+                if kind == FLYOUT_SETTINGS {
+                    for i in 0..d.settings.len() {
+                        if i >= 8u64 { break }
+                        let r = panel_row(w, dpi, i)
+                        let sel = d.selected == i.to_i32()
+                        out.fill(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32() - 2.0f32, scale_dpi(9, dpi).to_f32(), if sel { p.accent.alpha(0.30f32) } else { p.card.alpha(0.45f32) })
+                        out.text(r.x.to_f32() + scale_dpi(10, dpi).to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(150, dpi).to_f32(), r.h.to_f32(), scale_dpi(12, dpi).to_f32(), WEIGHT_NORMAL, ALIGN_LEFT, p.text, d.settings[i].title)
+                        if i < d.values.len() {
+                            out.text(r.x.to_f32(), r.y.to_f32(), r.w.to_f32() - scale_dpi(10, dpi).to_f32(), r.h.to_f32(), scale_dpi(11, dpi).to_f32(), WEIGHT_SEMIBOLD, ALIGN_RIGHT, p.accent, d.values[i])
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = out.size()
+    out
+}
+
+test "panel rows and switcher cells layout" {
+    let w = 560i32
+    assert panel_row(w, 96u32, 0u64).y == 64i32
+    assert panel_row(w, 96u32, 1u64).y == 96i32
+    assert panel_row_at(w, 96u32, 70i32) == 0i32
+    assert panel_row_at(w, 96u32, 10i32) == -1i32
+    let c0 = switch_cell(w, 96u32, 0u64, 3u64)
+    let c1 = switch_cell(w, 96u32, 1u64, 3u64)
+    assert c1.x > c0.x && c1.x + c1.w <= w
+    assert panel_height(FLYOUT_LAUNCHER, 96u32, 3u64) == 96 + 96
+    assert panel_height(FLYOUT_SWITCHER, 96u32, 0u64) == 300
+}
+
+test "panels render lists" {
+    let d = PanelData.new()
+    d.title = "Search"
+    d.query = "chr"
+    let e = Vec.new<LaunchEntry>()
+    e.push(LaunchEntry { kind: LK_APP, title: "Chrome", subtitle: "Application", target: "chrome", icon: 0u64 })
+    d.entries = e
+    assert render_panel(560, 128, 96u32, FLYOUT_LAUNCHER, d).size() > 400u64
+    let c = PanelData.new()
+    c.title = "Clipboard"
+    let items = history_push(history_push(Vec.new<ClipItem>(), "hello", 1u64), "#FF8800", 2u64)
+    c.clips = items
+    assert render_panel(560, 160, 96u32, FLYOUT_CLIPBOARD, c).size() > 400u64
+}
