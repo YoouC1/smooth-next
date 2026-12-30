@@ -606,7 +606,25 @@ int sn_round_region(HWND hwnd, int radius) {
     RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
     HRGN rgn = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, radius * 2, radius * 2);
     if (!rgn) return 0;
-    SetWindowRgn(hwnd, rgn, 1);
+    if (!SetWindowRgn(hwnd, rgn, 1)) { DeleteObject(rgn); return 0; }
+    return 1;
+}
+extern i32 WINAPI CombineRgn(HRGN, HRGN, HRGN, i32);
+int sn_scene_region(HWND hwnd, int radius, int bar_y, int bar_h, int fly_y, int fly_h) {
+    if (fly_h <= 0) return sn_round_region(hwnd, radius);
+    RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
+    HRGN bar = CreateRoundRectRgn(0, bar_y, rc.right + 1, bar_y + bar_h + 1, radius * 2, radius * 2);
+    HRGN fly = CreateRoundRectRgn(0, fly_y, rc.right + 1, fly_y + fly_h + 1, radius * 2, radius * 2);
+    if (!bar || !fly) {
+        if (bar) DeleteObject(bar);
+        if (fly) DeleteObject(fly);
+        return 0;
+    }
+    /* Keep the gap between the bar and its flyout outside the backdrop. */
+    i32 combined = CombineRgn(bar, bar, fly, 2 /* RGN_OR */);
+    DeleteObject(fly);
+    if (!combined) { DeleteObject(bar); return 0; }
+    if (!SetWindowRgn(hwnd, bar, 1)) { DeleteObject(bar); return 0; }
     return 1;
 }
 

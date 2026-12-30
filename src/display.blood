@@ -64,6 +64,38 @@ pub fn DisplayList.append(mut d: DisplayList, other: DisplayList) {
     d.b.push_bytes(other.view())
 }
 
+priv fn display_u32(v: [u8], at: u64) -> u32 {
+    v[at].to_u32() | (v[at + 1u64].to_u32() << 8u32) | (v[at + 2u64].to_u32() << 16u32) | (v[at + 3u64].to_u32() << 24u32)
+}
+
+/// Append commands translated vertically, for flyouts below a top-mounted bar.
+pub fn DisplayList.append_offset(mut d: DisplayList, other: DisplayList, dy: f32) {
+    if dy == 0.0f32 {
+        d.append(other)
+        return
+    }
+    let v = other.view()
+    let at = 0u64
+    while at + 56u64 <= v.len() {
+        let payload = display_u32(v, at + 52u64).to_u64()
+        if payload > v.len() - at - 56u64 { return }
+        let y = std.f32.from_bits(display_u32(v, at + 8u64)) + dy
+        let bits = y.to_bits()
+        for k in 0..56u64 {
+            if k >= 8u64 && k < 12u64 {
+                let shift = ((k - 8u64) * 8u64).to_u32()
+                d.b.push_byte(((bits >> shift) & 255u32).to_u8())
+            } else {
+                d.b.push_byte(v[at + k])
+            }
+        }
+        for k in 0..payload {
+            d.b.push_byte(v[at + 56u64 + k])
+        }
+        at = at + 56u64 + payload
+    }
+}
+
 /// A rounded rectangle outline.
 pub fn DisplayList.stroke(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, radius: f32, width: f32, c: Color) {
     d.head(OP_STROKE, x, y, w, h, radius, c, width, 0u32, 0u32, 0u32)
@@ -99,4 +131,29 @@ test "display list encodes rounded rects, text and icons" {
     e.fill(0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, white())
     d.append(e)
     assert d.size() == 5u64 * 56u64 + 16u64 + 2u64 + 8u64
+}
+
+test "top-mounted flyout commands move without changing payloads" {
+    let fly = DisplayList.new()
+    fly.fill(2.0f32, -4.0f32, 100.0f32, 30.0f32, 8.0f32, white())
+    fly.text(3.0f32, 5.0f32, 80.0f32, 20.0f32, 12.0f32, WEIGHT_NORMAL, ALIGN_CENTER, white(), "面板")
+    fly.gradient(0.0f32, 1.0f32, 20.0f32, 10.0f32, 4.0f32, white(), black())
+    fly.icon(4.0f32, 6.0f32, 16.0f32, 1234u64)
+    let expected = DisplayList.new()
+    expected.fill(2.0f32, 60.0f32, 100.0f32, 30.0f32, 8.0f32, white())
+    expected.text(3.0f32, 69.0f32, 80.0f32, 20.0f32, 12.0f32, WEIGHT_NORMAL, ALIGN_CENTER, white(), "面板")
+    expected.gradient(0.0f32, 65.0f32, 20.0f32, 10.0f32, 4.0f32, white(), black())
+    expected.icon(4.0f32, 70.0f32, 16.0f32, 1234u64)
+    let actual = DisplayList.new()
+    actual.append_offset(fly, 64.0f32)
+    let a = actual.view()
+    let e = expected.view()
+    assert a.len() == e.len()
+    for i in 0..a.len() { assert a[i] == e[i] }
+    let unchanged = DisplayList.new()
+    unchanged.append_offset(fly, 0.0f32)
+    let u = unchanged.view()
+    let f = fly.view()
+    assert u.len() == f.len()
+    for i in 0..u.len() { assert u[i] == f[i] }
 }
