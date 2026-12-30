@@ -1,13 +1,13 @@
 Package {
     name: "smooth-next"
-    version: "0.4.0"
+    version: "0.4.1"
     entry: "smooth_next.main"
     ffi: Ffi {
         symbols: ["*", "@indirect"]
         windows: Link {
             c_sources: ["native/smooth_win.c"]
             c_flags: ["-std=c11", "-O2", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
-            libs: ["kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "dwmapi", "dcomp", "d2d1", "dwrite", "dxgi", "d3d11", "wininet", "uuid", "iphlpapi"]
+            libs: ["kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "dwmapi", "dcomp", "d2d1", "dwrite", "dxgi", "d3d11", "uuid", "iphlpapi"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

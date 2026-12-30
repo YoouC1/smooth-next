@@ -6,7 +6,7 @@ Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://githu
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.4.0, Milestone 4.** The Windows program is a real taskbar replacement: a glass bar painted with
+> **State: 0.4.1.** The Windows program is a real taskbar replacement: a glass bar painted with
 > DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
 > closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
 > tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
@@ -41,7 +41,12 @@ script (`scripts/benchmark.ps1`). Known limits: multi-monitor panels still ancho
 reference island set, real Windows 11 DWM acrylic screenshots and UIA child-control names are not complete.
 Blood is pinned to `0.0.26`.
 
-Release size at Milestone 4: **794112 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64).
+0.4.1 turns the Windows build into a finished desktop product: a multi-resolution application icon
+(`assets/smooth.ico`, 16 to 256 px) used by the executable, the window class and the tray, full Windows
+version information, and a documented [security and antivirus note](docs/SECURITY.md) that explains every
+sensitive Win32 API and how to verify a download. `WININET.dll` is no longer a static import.
+
+Release size at 0.4.1: **942592 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
 
 ## Install (Windows 11, one line)
 
@@ -87,7 +92,9 @@ Needs Blood 0.0.26 (pinned in `workspace.blood`).
 blood check
 blood lint
 blood test
+rc /nologo /fo native\smooth.res native\smooth.rc
 blood build --release -o dist/smooth.exe
+python scripts/embed_resources.py dist/smooth.exe native/smooth.res
 .\dist\smooth.exe --version
 ```
 
@@ -95,10 +102,18 @@ From Linux, cross-compile with the Windows SDK import libraries on `LIB`:
 
 ```sh
 export LIB="/workspace/smooth-win-probe/xwin/sdk/sdk/lib/um/x86_64;/workspace/smooth-win-probe/xwin/sdk/sdk/lib/ucrt/x86_64;/workspace/smooth-win-probe/xwin/sdk/crt/lib/x86_64"
+llvm-rc /fo native/smooth.res native/smooth.rc
 blood build --release --target windows-x64 -o dist/smooth.exe
+python3 scripts/embed_resources.py dist/smooth.exe native/smooth.res
 ```
 
 The single C file, `native/smooth_win.c`, holds only thin Win32/COM boilerplate (DirectComposition/Direct2D/DirectWrite, CoreAudio, shell link, registry, tray, window enumeration). All layout, motion, colour, text, policy and tests are Blood.
+
+## Security and antivirus
+
+See [docs/SECURITY.md](docs/SECURITY.md) for why each sensitive Windows API is used, what 0.4.1 changed to
+reduce heuristic false positives, and how to verify `smooth.exe` with `SHA256SUMS.txt` and GitHub artifact
+attestations (`gh attestation verify smooth.exe --repo YoouC1/smooth-next`).
 
 ## Licence
 

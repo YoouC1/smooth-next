@@ -172,7 +172,7 @@ priv fn tr_en(key: str) -> str {
         "up_update_staged" => "Update staged — restart to install",
         "up_update_failed" => "Update failed",
         "up_checking" => "Checking for updates…",
-        "about_text" => "Smooth Next 0.4.0 — native Windows 11 glass shell.",
+        "about_text" => "Smooth Next 0.4.1 — native Windows 11 glass shell.",
         _ => ""
     }
 }
@@ -279,7 +279,7 @@ priv fn tr_zh(key: str) -> str {
         "up_update_staged" => "更新已就绪 — 重启后安装",
         "up_update_failed" => "更新失败",
         "up_checking" => "正在检查更新…",
-        "about_text" => "Smooth Next 0.4.0 — 原生 Windows 11 玻璃桌面外壳。",
+        "about_text" => "Smooth Next 0.4.1 — 原生 Windows 11 玻璃桌面外壳。",
         _ => ""
     }
 }
@@ -386,7 +386,7 @@ priv fn tr_pl(key: str) -> str {
         "up_update_staged" => "Aktualizacja gotowa — uruchom ponownie",
         "up_update_failed" => "Aktualizacja nieudana",
         "up_checking" => "Sprawdzanie aktualizacji…",
-        "about_text" => "Smooth Next 0.4.0 — natywna szklana powłoka dla Windows 11.",
+        "about_text" => "Smooth Next 0.4.1 — natywna szklana powłoka dla Windows 11.",
         _ => ""
     }
 }

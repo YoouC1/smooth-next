@@ -92,6 +92,7 @@ extern service SmoothC {
     fn open_uri(@ptr target: [u16]) -> i32 = "sn_open_uri";
     fn open_file_location(@ptr path: [u16]) -> i32 = "sn_open_file_location";
     fn tray_add(hwnd: u64, callback: u32, @ptr tip: [u16]) -> i32 = "sn_tray_add";
+    fn app_icon(small: i32) -> u64 = "sn_app_icon";
     fn tray_remove() -> i32 = "sn_tray_remove";
     fn tray_menu(hwnd: u64, @ptr l_settings: [u16], @ptr l_show: [u16], @ptr l_restore: [u16], @ptr l_quit: [u16]) -> i32 = "sn_tray_menu";
     fn set_a11y_name(hwnd: u64, @ptr name: [u16]) -> i32 = "sn_set_a11y_name";
@@ -528,7 +529,7 @@ pub fn taskbar_cover_again() -> bool needs { smooth_next.SmoothC, std.sys.Env, s
 
 pub fn stats_line() -> str needs { smooth_next.SmoothC } {
     let p = SmoothC.stats_packed()
-    let s = "Smooth Next 0.4.0 stats: wakeups="
+    let s = "Smooth Next 0.4.1 stats: wakeups="
     s.push(std.text.show(p >> 32u32))
     s.push(" repaints=")
     s.push(std.text.show(p & 0xFFFFFFFFu64))
@@ -1110,7 +1111,7 @@ pub fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.
         .Some(i) => i,
         .None => return "No release information found"
     }
-    if !version_newer(info.tag, "0.4.0") { return str_cat("Up to date: ", "0.4.0") }
+    if !version_newer(info.tag, "0.4.1") { return str_cat("Up to date: ", "0.4.1") }
     let ep = win_join(ud, "smooth.exe.new")
     let sp = win_join(ud, "SHA256SUMS.txt")
     let ew = wide(info.exe_url)
@@ -1263,8 +1264,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         defer keep(title)
         let wc = WndClassExW {
             cb_size: 80u32, style: CS_HREDRAW_VREDRAW, wnd_proc: std.ffi.CFn.raw(Syms.wndproc()),
-            cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0u64, cursor: 0u64,
-            background: 0u64, menu_name: 0u64, class_name: User32.wide_addr(cls.view_of()), icon_sm: 0u64
+            cls_extra: 0, wnd_extra: 0, instance: inst, icon: SmoothC.app_icon(0), cursor: 0u64,
+            background: 0u64, menu_name: 0u64, class_name: User32.wide_addr(cls.view_of()), icon_sm: SmoothC.app_icon(1)
         }
         if User32.register_class(wc) == 0u16 { return 1u8 }
 

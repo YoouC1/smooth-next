@@ -2,7 +2,7 @@
 namespace smooth_next
 
 pub const APP_NAME: str = "Smooth Next"
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.4.1"
 
 @derive(Copy, Eq, Show)
 pub enum Edge { Bottom, Top }
@@ -67,11 +67,11 @@ pub fn parse_args(args: Vec<str>) -> Command {
 }
 
 pub fn version_line() -> str {
-    "Smooth Next 0.4.0\n"
+    "Smooth Next 0.4.1\n"
 }
 
 pub fn help_text() -> str {
-    let h = "Smooth Next 0.4.0 - a glass taskbar shell for Windows 11, written in Blood\n\nsmooth [option]\n"
+    let h = "Smooth Next 0.4.1 - a glass taskbar shell for Windows 11, written in Blood\n\nsmooth [option]\n"
     h.push("  (nothing)     start, taking the place of the Windows taskbar\n")
     h.push("                env: SMOOTH_NEXT_EDGE=top|bottom, SMOOTH_NEXT_ACCENT=#rrggbb\n")
     h.push("  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken\n")

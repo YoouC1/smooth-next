@@ -128,7 +128,6 @@ extern i32 WINAPI D3D11CreateDevice(void *, u32, HMODULE, u32, const void *, u32
 extern i32 WINAPI D2D1CreateFactory(u32, const GUID *, const void *, void **);
 extern i32 WINAPI DWriteCreateFactory(u32, const GUID *, void **);
 extern i32 WINAPI DCompositionCreateDevice(void *, const GUID *, void **);
-extern i32 WINAPI InternetGetConnectedState(u32 *, u32);
 
 /* extra Win32 surface used by Milestone 3 */
 extern HANDLE WINAPI CreateFileA(const char *, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
@@ -842,6 +841,21 @@ void sn_show_properties(const u16 *path) {
     ShellExecuteW(NULL, verb, path, NULL, NULL, 5);
 }
 
+/* ---------------------------------------------------------------- application icon */
+extern HANDLE WINAPI LoadImageW(HINSTANCE, LPCWSTR, u32, i32, i32, u32);
+/* Icon resource 1 (assets/smooth.ico, RT_GROUP_ICON 1) at the system size.
+ * small != 0: SM_CXSMICON/SM_CYSMICON (tray, title bar); otherwise SM_CXICON/SM_CYICON.
+ * Falls back to the stock application icon only if the resource is missing. */
+u64 sn_app_icon(int small) {
+    HINSTANCE inst = (HINSTANCE)(usize)GetModuleHandleW(NULL);
+    i32 cx = GetSystemMetrics(small ? 49 : 11);
+    i32 cy = GetSystemMetrics(small ? 50 : 12);
+    HANDLE ic = LoadImageW(inst, (LPCWSTR)(usize)1, 1 /* IMAGE_ICON */, cx, cy, 0);
+    if (!ic) ic = (HANDLE)LoadIconW(inst, (LPCWSTR)(usize)1);
+    if (!ic) ic = (HANDLE)LoadIconW(NULL, (LPCWSTR)(usize)32512);
+    return (u64)(usize)ic;
+}
+
 /* ---------------------------------------------------------------- tray */
 typedef struct {
     u32 cbSize; HWND hWnd; u32 uID, uFlags, uCallbackMessage; HICON hIcon;
@@ -852,7 +866,7 @@ static NotifyIconData nid;
 int sn_tray_add(HWND hwnd, u32 callback, const u16 *tip) {
     nid.cbSize = sizeof(nid); nid.hWnd = hwnd; nid.uID = 1; nid.uFlags = 1 | 2 | 4;
     nid.uCallbackMessage = callback;
-    nid.hIcon = LoadIconW(NULL, (LPCWSTR)(usize)32512);
+    nid.hIcon = (HICON)(usize)sn_app_icon(1);
     for (int i = 0; i < 127 && tip[i]; i++) nid.szTip[i] = tip[i];
     nid.szTip[127] = 0;
     return Shell_NotifyIconW(0, &nid) ? 1 : 0;
@@ -1116,9 +1130,17 @@ int sn_audio_set(int pct, int muted) {
 }
 
 /* ---------------------------------------------------------------- network / power */
+/* Resolved at run time so WININET.dll is not a static import: the network pill only asks
+ * Windows whether a connection is configured, and the updater loads WinInet the same way. */
 int sn_net_state(void) {
     u32 f = 0;
-    return InternetGetConnectedState(&f, 0) ? 1 : 0;
+    typedef i32 (WINAPI *ics_t)(u32 *, u32);
+    HMODULE wi = (HMODULE)(usize)LoadLibraryW((const u16 *)u"wininet.dll");
+    ics_t connected;
+    if (!wi) return 0;
+    connected = (ics_t)GetProcAddress(wi, "InternetGetConnectedState");
+    if (!connected) return 0;
+    return connected(&f, 0) ? 1 : 0;
 }
 typedef struct { void *Next; u32 ComboIndex; char AdapterName[260]; char Description[132]; u32 AddressLength; u8 Address[8]; u32 Index; u32 Type; u8 rest[704 - 424]; } IPAdapterInfo;
 static IPAdapterInfo net_info[8]; static int net_info_n = 0; static int net_info_ok = 0;
@@ -1912,6 +1934,8 @@ int sn_screenshot_select(void) {
     wc.cbSize = sizeof(wc); wc.style = 3; wc.lpfnWndProc = (void *)shot_proc;
     wc.hInstance = (HINSTANCE)(usize)GetModuleHandleW(NULL);
     wc.hCursor = (HANDLE)(usize)LoadCursorW(NULL, (LPCWSTR)(usize)32512);
+    wc.hIcon = (HICON)(usize)sn_app_icon(0);
+    wc.hIconSm = (HICON)(usize)sn_app_icon(1);
     wc.lpszClassName = cls;
     RegisterClassExW(&wc);
     HWND h = CreateWindowExW(0x08080088u, cls, (const u16 *)u"Smooth Next capture", 0x80000000u, 0, 0, GetSystemMetrics(0), GetSystemMetrics(1), NULL, NULL, wc.hInstance, NULL);
