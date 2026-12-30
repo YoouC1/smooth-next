@@ -80,7 +80,7 @@ about 25 MB RAM, 0.4-0.9% idle CPU.
 | Idle CPU | 0.4-0.9% | <= 0.2%, 0 wakeups when nothing animates | no timers while idle; event driven |
 | Animation | 60 Hz springs | 120/240 Hz, interruptible springs, frame pacing on compositor clock | frame time histogram |
 
-Milestone 4 today: 794,112 bytes (775.5 KiB), GUI subsystem, 85 passing tests, 0 lint findings. Wine smoke verified CLI, launcher, settings apply/scroll, updater success/checksum failure/download failure and atomic apply/rollback; real Windows 11 DWM visuals, keyboard hooks and tray menu remain unverified.
+Milestone 4 / 0.5.0 today: 948,736 bytes (926.5 KiB) with embedded icon and version resources, GUI subsystem, 87 passing tests, 0 lint findings. Wine smoke verified CLI, launcher, settings apply/scroll, updater success/checksum failure/download failure and atomic apply/rollback; real Windows 11 DWM visuals, keyboard hooks and tray menu remain unverified.
 
 ### Parity and upgrades
 
@@ -147,6 +147,9 @@ PowerShell installer, CI and release workflows.
   monitor count changes and destroyed on exit; panels still anchor to the primary bar.
 - Drag reordering of app buttons persists `order` in `config.toml`; reordering is covered by model tests.
 - Accessibility: bar window text carries a localized accessible name; child-control UIA names are not implemented.
+- 0.5.0 P0 rewrite: worker-thread window enumeration/icons and launches, bounded cross-process messages, off-UI keyboard
+  hook thread, async activation, safe event queue, accent/host-backdrop glass with rounded region, and normalized app
+  keys with real pin icon lookup. See `docs/P0_AUDIT.md`.
 - Limits: partial island set and real Windows 11 DWM screenshot verification still pending.
 
 ## 5. Build notes

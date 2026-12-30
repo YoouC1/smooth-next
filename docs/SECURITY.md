@@ -9,7 +9,7 @@ heuristic antivirus false positives, and how to verify that a downloaded `smooth
 
 `smooth.exe` is not code-signed yet. Heuristic and machine-learning engines score unsigned files from a young
 project more harshly, especially when the import table combines APIs that malware also uses. Smooth Next is a
-desktop shell, so it legitimately needs some of those APIs. The 0.4.1 release reduces avoidable signals:
+desktop shell, so it legitimately needs some of those APIs. The 0.5.0 release reduces avoidable signals:
 
 - **Application icon and version information are embedded.** Earlier builds had no icon and only Blood's generic
   version block (`FileDescription: smooth`, `ProductName: smooth-next`). 0.4.1 embeds a multi-resolution icon
@@ -27,15 +27,16 @@ No feature was removed. The remaining sensitive APIs are listed below.
 
 | API | Where | Why Smooth Next needs it |
 | --- | --- | --- |
-| `SetWindowsHookExW` (`WH_KEYBOARD_LL`), `CallNextHookEx`, `UnhookWindowsHookEx` | `native/smooth_win.c` `sn_hook_keys` | Global shortcuts that Windows reserves for itself: the bare Windows key (launcher), Alt+Tab (switcher), Win+V (clipboard history) and Win+Shift+S (screenshot). `RegisterHotKey` cannot take these combinations. The hook only inspects those virtual-key codes and modifier state, forwards an event code to the app, and passes every other key on unchanged. It does not record, store or transmit keystrokes. The hook is installed only while the shell runs as the taskbar replacement and never in `--try` mode; it is removed on exit. |
+| `SetWindowsHookExW` (`WH_KEYBOARD_LL`), `CallNextHookEx`, `UnhookWindowsHookEx` | `native/smooth_win.c` `sn_hook_keys` / `key_thread_proc` | Global shortcuts that Windows reserves for itself: the bare Windows key (launcher), Alt+Tab (switcher), Win+V (clipboard history) and Win+Shift+S (screenshot). `RegisterHotKey` cannot take these combinations. Since 0.5.0 the hook runs on a dedicated thread so typing never waits on bar work. It only inspects those virtual-key codes and modifier state, forwards an event code, and passes every other key on unchanged. It does not record, store or transmit keystrokes. Removed on exit; never installed in `--try` mode. |
 | `GetAsyncKeyState` | keyboard hook, panel navigation | Reads whether Win, Alt or Shift is currently held so a shortcut can be recognised, and whether a navigation key is down while a panel is open. It does not poll or log typed characters. |
 | `AddClipboardFormatListener`, `RemoveClipboardFormatListener` | clipboard history | Asks Windows to notify the bar when the clipboard changes, instead of polling it. |
 | `GetClipboardData`, `SetClipboardData`, `OpenClipboard`, `CloseClipboard`, `EmptyClipboard` | clipboard history, screenshot, paste | Reads the new clipboard content when the user copies something (history is stored locally only and can be disabled), and writes back the item the user picks, or the screenshot. Formats marked to be excluded from history (for example password managers) are respected. |
 | `BitBlt`, `GetDC`, `CreateCompatibleBitmap` | screenshot capture, GDI fallback painting | Copies screen pixels only when the user starts a screenshot (Win+Shift+S or the launcher command), and paints the bar when the Direct2D path is unavailable (for example under Wine). |
 | `RegisterShellHookWindow`, `SetWinEventHook` | running-app buttons | Receives window created/destroyed/activated notifications so the bar's app buttons stay in sync. These are window events, not input events. |
 | `RegSetValueExW`, `RegCreateKeyExW`, `RegDeleteValueW`, `RegDeleteTreeW` (HKCU only) | install, uninstall, autostart, settings | Writes the per-user uninstall entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SmoothNext`), the optional per-user Run entry for autostart, and removes them on uninstall. Nothing is written under HKLM and no administrator rights are requested (manifest: `asInvoker`). |
-| `CreateProcessW` | guard, updater, launching apps | Starts the crash-safe `--guard`/`--watch` helpers, the updater's restart, and apps the user opens. |
-| `ShellExecuteW` | launcher, pinned apps, links | Opens the app, file, folder or URL the user clicked, including the "properties" verb. |
+| `CreateProcessW` | guard, updater, helpers | Starts the crash-safe helper processes. |
+| `ShellExecuteW` | launcher, pinned apps, links | Runs on a worker thread to open apps, `.lnk`, `shell:AppsFolder`, files, folders and URLs the user clicked. |
+| `SendMessageTimeoutW`, `EnumWindows`, `GetClassLongPtrW`, `PrivateExtractIconsW`, `SHGetFileInfoW`, `SearchPathW` | window enumeration and icons | Run on a worker thread with 200 ms bounds so a hung window cannot block the UI or keyboard hook. |
 | `OpenProcess`, `QueryFullProcessImageNameW`, `CreateToolhelp32Snapshot`, `TerminateProcess` | app buttons, single instance, uninstall/update | Finds which executable owns a window (to group buttons and load its icon), checks whether another Smooth Next process is alive, and stops leftover Smooth Next helper processes (`--guard`, `--watch`) that belong to the same executable path during quit, uninstall or update. It does not terminate other programs. |
 | `LoadLibraryW`, `GetProcAddress` | WinInet, shcore, shell32, CryptoAPI | Loads optional system DLLs on demand (update download, per-monitor DPI, SHA-256 verification). |
 | WinInet download (`InternetOpenW`, `InternetOpenUrlW`, `InternetReadFile`) | self-updater | Downloads `smooth.exe` and `SHA256SUMS.txt` from this repository's GitHub Releases only when the user checks for or confirms an update. The download is verified against its SHA-256 before it is staged. |

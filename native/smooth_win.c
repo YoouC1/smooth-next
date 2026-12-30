@@ -54,6 +54,21 @@ extern HWND WINAPI FindWindowExW(HWND, HWND, LPCWSTR, LPCWSTR);
 extern u32 WINAPI RegisterWindowMessageW(LPCWSTR);
 extern BOOL WINAPI PostMessageW(HWND, u32, WPARAM, LPARAM);
 extern LRESULT WINAPI SendMessageW(HWND, u32, WPARAM, LPARAM);
+extern LRESULT WINAPI SendMessageTimeoutW(HWND, u32, WPARAM, LPARAM, u32, u32, usize *);
+extern HANDLE WINAPI CreateThread(void *, usize, u32 (WINAPI *)(void *), void *, u32, u32 *);
+extern BOOL WINAPI PostThreadMessageW(u32, u32, WPARAM, LPARAM);
+extern i32 WINAPI SwitchToThisWindow(HWND, BOOL);
+extern u32 WINAPI GetFileAttributesW(LPCWSTR);
+extern HANDLE WINAPI GlobalAlloc(u32, usize);
+extern HANDLE WINAPI GlobalFree(HANDLE);
+extern HWND WINAPI GetLastActivePopup(HWND);
+extern BOOL WINAPI IsWindow(HWND);
+extern i32 WINAPI SetWindowRgn(HWND, HRGN, BOOL);
+extern DWORD WINAPI GetCurrentThreadId(void);
+extern DWORD WINAPI GetEnvironmentVariableW(LPCWSTR, LPWSTR, DWORD);
+extern DWORD WINAPI SearchPathW(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPWSTR, LPWSTR *);
+typedef struct { HANDLE hIcon; i32 iIcon; u32 dwAttributes; u16 szDisplayName[260]; u16 szTypeName[80]; } SHFILEINFOW;
+extern usize WINAPI SHGetFileInfoW(LPCWSTR, u32, SHFILEINFOW *, u32, u32);
 extern BOOL WINAPI ShowWindowAsync(HWND, i32);
 extern i32 WINAPI ShowWindow(HWND, i32);
 extern BOOL WINAPI IsWindowVisible(HWND);
@@ -206,17 +221,25 @@ typedef struct { u64 code, a, b, c; } Event;
 #define EVQ 128
 static Event evq[EVQ]; static u32 ev_head, ev_tail;
 static u64 stat_wake = 0, stat_paint = 0;
-void sn_event_push(u64 code, u64 a, u64 b, u64 c) { stat_wake++;
+static volatile i32 ev_spin = 0;
+static void ev_lock(void) { while (__atomic_exchange_n(&ev_spin, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
+static void ev_unlock(void) { __atomic_store_n(&ev_spin, 0, __ATOMIC_RELEASE); }
+void sn_event_push(u64 code, u64 a, u64 b, u64 c) {
+    stat_wake++;
+    ev_lock();
     u32 next = (ev_head + 1) % EVQ;
-    if (next == ev_tail) return;
+    if (next == ev_tail) { ev_unlock(); return; }
     evq[ev_head].code = code; evq[ev_head].a = a; evq[ev_head].b = b; evq[ev_head].c = c;
     ev_head = next;
+    ev_unlock();
 }
 static Event last_ev;
 int sn_event_pop(void) {
-    if (ev_head == ev_tail) return 0;
+    ev_lock();
+    if (ev_head == ev_tail) { ev_unlock(); return 0; }
     last_ev = evq[ev_tail];
     ev_tail = (ev_tail + 1) % EVQ;
+    ev_unlock();
     return 1;
 }
 u64 sn_event_code(void) { return last_ev.code; }
@@ -558,9 +581,33 @@ int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
 }
 
 /* ---------------------------------------------------------------- DWM glass */
-void sn_win_glass(HWND hwnd, int dark) {
+void sn_win_glass(HWND hwnd, int dark, int transparent) {
     u32 v = dark ? 1u : 0u;
     DwmSetWindowAttribute(hwnd, 20, &v, 4);
+    u32 corner = 2u;
+    DwmSetWindowAttribute(hwnd, 33, &corner, 4);
+    u32 host = transparent ? 1u : 0u;
+    DwmSetWindowAttribute(hwnd, 17, &host, 4);
+    typedef BOOL (WINAPI *swca_t)(HWND, void *);
+    HMODULE u32m = (HMODULE)(usize)LoadLibraryW((const u16 *)u"user32.dll");
+    swca_t swca = u32m ? (swca_t)GetProcAddress(u32m, "SetWindowCompositionAttribute") : NULL;
+    if (swca) {
+        struct { i32 state; u32 flags; u32 colour; u32 animation; } accent;
+        accent.state = transparent ? 4 : 0;
+        accent.flags = 0;
+        accent.colour = dark ? 0x22000000u : 0x22FFFFFFu;
+        accent.animation = 0;
+        struct { u32 which; void *data; usize size; } attr;
+        attr.which = 19; attr.data = &accent; attr.size = sizeof(accent);
+        swca(hwnd, &attr);
+    }
+}
+int sn_round_region(HWND hwnd, int radius) {
+    RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
+    HRGN rgn = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, radius * 2, radius * 2);
+    if (!rgn) return 0;
+    SetWindowRgn(hwnd, rgn, 1);
+    return 1;
 }
 
 /* ---------------------------------------------------------------- GDI fallback */
@@ -742,9 +789,15 @@ void sn_gdi_present(HWND hwnd, const u8 *dl, u64 len) {
     ReleaseDC(hwnd, hdc);
 }
 
-/* ---------------------------------------------------------------- window enumeration */
-typedef struct { HWND hwnd; u16 title[128]; int minimized; u32 pid; u16 exe[260]; } WinInfo;
+/* ---------------------------------------------------------------- window enumeration (worker) */
+typedef struct { HWND hwnd; u16 title[128]; int minimized; u32 pid; u16 exe[260]; HICON icon; } WinInfo;
 static WinInfo wins[64]; static int wins_n;
+static WinInfo tmp_wins[64]; static int tmp_n;
+static volatile i32 wins_lock = 0;
+static volatile i32 wins_busy = 0, wins_pending = 0;
+static HWND wins_hwnd = 0;
+static void wlock(void) { while (__atomic_exchange_n(&wins_lock, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
+static void wunlock(void) { __atomic_store_n(&wins_lock, 0, __ATOMIC_RELEASE); }
 static void proc_exe_path(u32 pid, u16 *buf, usize cap) {
     buf[0] = 0;
     HANDLE p = OpenProcess(0x1000, 0, pid);
@@ -753,9 +806,30 @@ static void proc_exe_path(u32 pid, u16 *buf, usize cap) {
     if (!QueryFullProcessImageNameW(p, 0, buf, &n)) buf[0] = 0;
     CloseHandle(p);
 }
+static int win_title(HWND h, u16 *buf, int cap) {
+    if (cap <= 1) return 0;
+    buf[0] = 0;
+    usize got = 0;
+    if (!SendMessageTimeoutW(h, 0x000Du, (WPARAM)cap, (LPARAM)buf, 0x0002u | 0x0001u, 200u, &got)) return 0;
+    buf[cap - 1] = 0;
+    return got > 0 ? 1 : 0;
+}
+static HICON win_icon_for(HWND h, const u16 *exe) {
+    usize r = 0;
+    HICON ic = 0;
+    if (SendMessageTimeoutW(h, 0x007Fu, 1u, 0, 0x0002u | 0x0001u, 200u, &r) && r) ic = (HICON)r;
+    if (!ic) ic = (HICON)GetClassLongPtrW(h, -14);
+    if (!ic && SendMessageTimeoutW(h, 0x007Fu, 2u, 0, 0x0002u | 0x0001u, 200u, &r) && r) ic = (HICON)r;
+    if (!ic && SendMessageTimeoutW(h, 0x007Fu, 0u, 0, 0x0002u | 0x0001u, 200u, &r) && r) ic = (HICON)r;
+    if (!ic && exe && exe[0]) {
+        HICON big = 0;
+        if (PrivateExtractIconsW(exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big;
+    }
+    return ic;
+}
 static BOOL WINAPI enum_win_cb(HWND h, LPARAM l) {
     (void)l;
-    if (wins_n >= 64) return 1;
+    if (tmp_n >= 64) return 1;
     if (!IsWindowVisible(h)) return 1;
     i32 ex = GetWindowLongW(h, -20);
     if (ex & 0x00000080) return 1;
@@ -765,51 +839,91 @@ static BOOL WINAPI enum_win_cb(HWND h, LPARAM l) {
     if (pid == GetCurrentProcessId()) return 1;
     u32 cloaked = 0;
     if (DwmGetWindowAttribute(h, 14, &cloaked, 4) >= 0 && cloaked) return 1;
-    if (GetWindowTextW(h, wins[wins_n].title, 128) <= 0) return 1;
-    wins[wins_n].hwnd = h;
-    wins[wins_n].minimized = IsIconic(h) ? 1 : 0;
-    wins[wins_n].pid = pid;
-    proc_exe_path((u32)pid, wins[wins_n].exe, 260);
-    wins_n++;
+    u16 title[128];
+    if (!win_title(h, title, 128)) return 1;
+    int i = tmp_n;
+    for (int k = 0; title[k] && k < 127; k++) tmp_wins[i].title[k] = title[k];
+    tmp_wins[i].title[127] = 0;
+    tmp_wins[i].hwnd = h;
+    tmp_wins[i].minimized = IsIconic(h) ? 1 : 0;
+    tmp_wins[i].pid = pid;
+    proc_exe_path((u32)pid, tmp_wins[i].exe, 260);
+    tmp_wins[i].icon = win_icon_for(h, tmp_wins[i].exe);
+    tmp_n++;
     return 1;
 }
-int sn_windows_refresh(void) { wins_n = 0; EnumWindows(enum_win_cb, 0); return wins_n; }
-u64 sn_window_hwnd(int i) { return (i >= 0 && i < wins_n) ? (u64)(usize)wins[i].hwnd : 0; }
+static u32 WINAPI wins_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        wins_pending = 0;
+        tmp_n = 0;
+        EnumWindows(enum_win_cb, 0);
+        wlock();
+        wins_n = tmp_n;
+        for (int i = 0; i < tmp_n; i++) wins[i] = tmp_wins[i];
+        wunlock();
+        if (wins_hwnd) PostMessageW(wins_hwnd, 0x800Au, 0, 0);
+        if (!wins_pending) break;
+    }
+    wins_busy = 0;
+    return 0;
+}
+void sn_windows_request(HWND hwnd) {
+    wins_hwnd = hwnd;
+    if (wins_busy) { wins_pending = 1; return; }
+    wins_busy = 1;
+    HANDLE t = CreateThread(NULL, 0, wins_worker, NULL, 0, NULL);
+    if (t) CloseHandle(t); else wins_busy = 0;
+}
+int sn_windows_refresh(void) { wlock(); int n = wins_n; wunlock(); return n; }
+u64 sn_window_hwnd(int i) { wlock(); u64 v = (i >= 0 && i < wins_n) ? (u64)(usize)wins[i].hwnd : 0; wunlock(); return v; }
 u64 sn_window_title(int i, u16 *buf, usize cap) {
-    if (i < 0 || i >= wins_n || cap == 0) return 0;
+    wlock();
+    if (i < 0 || i >= wins_n || cap == 0) { wunlock(); return 0; }
     usize n = 0;
     while (wins[i].title[n] && n < cap - 1) { buf[n] = wins[i].title[n]; n++; }
     buf[n] = 0;
+    wunlock();
     return (u64)n;
 }
 u64 sn_window_exe(int i, u16 *buf, usize cap) {
-    if (i < 0 || i >= wins_n || cap == 0) return 0;
+    wlock();
+    if (i < 0 || i >= wins_n || cap == 0) { wunlock(); return 0; }
     usize n = 0;
     while (wins[i].exe[n] && n < cap - 1) { buf[n] = wins[i].exe[n]; n++; }
     buf[n] = 0;
+    wunlock();
     return (u64)n;
 }
-int sn_window_pid(int i) { return (i >= 0 && i < wins_n) ? (int)wins[i].pid : 0; }
-int sn_window_minimized(int i) { return (i >= 0 && i < wins_n) ? wins[i].minimized : 0; }
+int sn_window_pid(int i) { wlock(); int v = (i >= 0 && i < wins_n) ? (int)wins[i].pid : 0; wunlock(); return v; }
+int sn_window_minimized(int i) { wlock(); int v = (i >= 0 && i < wins_n) ? wins[i].minimized : 0; wunlock(); return v; }
 u64 sn_foreground(void) { return (u64)(usize)GetForegroundWindow(); }
 void sn_window_activate(int i) {
-    if (i < 0 || i >= wins_n) return;
+    wlock();
+    if (i < 0 || i >= wins_n) { wunlock(); return; }
     HWND h = wins[i].hwnd;
-    if (GetForegroundWindow() == h) { ShowWindow(h, 6); return; }
-    if (IsIconic(h)) ShowWindow(h, 9);
-    SetForegroundWindow(h);
+    wunlock();
+    if (GetForegroundWindow() == h) { ShowWindowAsync(h, 6); return; }
+    if (IsIconic(h)) { ShowWindowAsync(h, 9); PostMessageW(h, 0x0112u, 0xF120u, 0); }
+    HWND pop = GetLastActivePopup(h);
+    HWND target = pop ? pop : h;
+    if (!SetForegroundWindow(target)) SwitchToThisWindow(target, 1);
 }
 void sn_window_focus_hwnd(u64 hwnd) {
     HWND h = (HWND)(usize)hwnd;
     if (!h || !IsWindow(h)) return;
-    if (GetForegroundWindow() == h) { ShowWindow(h, 6); return; }
-    if (IsIconic(h)) ShowWindow(h, 9);
-    SetForegroundWindow(h);
+    if (GetForegroundWindow() == h) { ShowWindowAsync(h, 6); return; }
+    if (IsIconic(h)) { ShowWindowAsync(h, 9); PostMessageW(h, 0x0112u, 0xF120u, 0); }
+    HWND pop = GetLastActivePopup(h);
+    HWND target = pop ? pop : h;
+    if (!SetForegroundWindow(target)) SwitchToThisWindow(target, 1);
 }
 void sn_window_close_hwnd(u64 hwnd) { PostMessageW((HWND)(usize)hwnd, 0x0010, 0, 0); }
 int sn_window_close_pid(int pid) {
     int n = 0;
+    wlock();
     for (int i = 0; i < wins_n; i++) if ((int)wins[i].pid == pid) { PostMessageW(wins[i].hwnd, 0x0010, 0, 0); n++; }
+    wunlock();
     return n;
 }
 int sn_process_terminate(int pid) {
@@ -820,25 +934,122 @@ int sn_process_terminate(int pid) {
     return ok ? 1 : 0;
 }
 HICON sn_window_icon(int i) {
-    if (i < 0 || i >= wins_n) return 0;
-    HWND h = wins[i].hwnd;
-    HICON ic = (HICON)(usize)SendMessageW(h, 0x007F, 1, 0);          /* WM_GETICON ICON_BIG */
-    if (!ic) ic = (HICON)(usize)GetClassLongPtrW(h, -14);             /* GCLP_HICON */
-    if (!ic) ic = (HICON)(usize)SendMessageW(h, 0x007F, 2, 0);       /* ICON_SMALL2 */
-    if (!ic) ic = (HICON)(usize)SendMessageW(h, 0x007F, 0, 0);       /* ICON_SMALL */
-    if (!ic && wins[i].exe[0]) {
-        HICON big = 0;
-        if (PrivateExtractIconsW(wins[i].exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big;
-    }
+    wlock();
+    HICON ic = (i >= 0 && i < wins_n) ? wins[i].icon : 0;
+    wunlock();
     return ic;
 }
-void sn_shell_launch(const u16 *target) { ShellExecuteW(NULL, NULL, target, NULL, NULL, 5); }
-void sn_shell_execute(const u16 *verb, const u16 *target, const u16 *args) {
-    ShellExecuteW(NULL, verb && verb[0] ? verb : NULL, target, args && args[0] ? args : NULL, NULL, 5);
+typedef struct { u16 *verb; u16 *target; u16 *args; } LaunchJob;
+static DWORD WINAPI launch_worker(void *p) {
+    LaunchJob *j = (LaunchJob *)p;
+    if (j) {
+        ShellExecuteW(NULL, j->verb && j->verb[0] ? j->verb : NULL, j->target, j->args, NULL, 5);
+        if (j->verb) GlobalFree(j->verb);
+        if (j->target) GlobalFree(j->target);
+        if (j->args) GlobalFree(j->args);
+        GlobalFree(j);
+    }
+    return 0;
 }
+static u16 *dup_wide_alloc(const u16 *src) {
+    if (!src) return NULL;
+    int n = 0; while (src[n] && n < 4096) n++;
+    u16 *dst = (u16 *)GlobalAlloc(0x0040u, (usize)(n + 1) * sizeof(u16));
+    if (!dst) return NULL;
+    for (int i = 0; i <= n; i++) dst[i] = src[i];
+    return dst;
+}
+static int launch_async(const u16 *verb, const u16 *target, const u16 *args) {
+    LaunchJob *j = (LaunchJob *)GlobalAlloc(0x0040u, sizeof(LaunchJob));
+    if (!j) return 0;
+    j->verb = dup_wide_alloc(verb);
+    j->target = dup_wide_alloc(target);
+    j->args = dup_wide_alloc(args);
+    HANDLE t = CreateThread(NULL, 0, launch_worker, j, 0, NULL);
+    if (t) { CloseHandle(t); return 1; }
+    if (j->verb) GlobalFree(j->verb);
+    if (j->target) GlobalFree(j->target);
+    if (j->args) GlobalFree(j->args);
+    GlobalFree(j);
+    return 0;
+}
+void sn_shell_launch(const u16 *target) { launch_async(NULL, target, NULL); }
+void sn_shell_execute(const u16 *verb, const u16 *target, const u16 *args) { launch_async(verb, target, args); }
 void sn_show_properties(const u16 *path) {
     const u16 *verb = (const u16 *)u"properties";
     ShellExecuteW(NULL, verb, path, NULL, NULL, 5);
+}
+
+/* real icon lookup for pins that have no running window yet */
+static u16 app_icon_keys[64][260];
+static HICON app_icons[64]; static int app_icons_n = 0;
+static void resolve_pin_path(const u16 *target, u16 *out, usize cap) {
+    out[0] = 0;
+    if (!target || !target[0]) return;
+    int has_sep = 0;
+    for (int i = 0; target[i]; i++) if (target[i] == '\\' || target[i] == '/' || target[i] == ':') has_sep = 1;
+    if (has_sep) {
+        usize n = 0; while (target[n] && n < cap - 1) { out[n] = target[n]; n++; } out[n] = 0;
+        return;
+    }
+    u16 base[260]; int bl = 0;
+    for (int i = 0; target[i] && bl < 259; i++) {
+        u16 c = target[i];
+        if (c >= 'A' && c <= 'Z') c = (u16)(c + 32);
+        base[bl++] = c;
+    }
+    base[bl] = 0;
+    int is_explorer = (bl == 12 && base[0] == 'e' && base[1] == 'x' && base[2] == 'p' && base[3] == 'l' && base[4] == 'o' && base[5] == 'r' && base[6] == 'e' && base[7] == 'r' && base[8] == '.');
+    u16 windir[260]; DWORD wn = GetEnvironmentVariableW((const u16 *)u"WINDIR", windir, 260);
+    if (is_explorer && wn > 0 && wn < 250) {
+        usize n = 0; for (usize i = 0; i < wn && n < cap - 1; i++) out[n++] = windir[i];
+        const u16 *tail = (const u16 *)u"\\explorer.exe";
+        for (int i = 0; tail[i] && n < cap - 1; i++) out[n++] = tail[i];
+        out[n] = 0; return;
+    }
+    /* SearchPathW checks PATH and the Windows/System32 directories. */
+    if (SearchPathW(NULL, target, NULL, (DWORD)cap, out, NULL) > 0) return;
+    u16 lad[260]; DWORD ln = GetEnvironmentVariableW((const u16 *)u"LOCALAPPDATA", lad, 260);
+    if (ln > 0 && ln < 200) {
+        usize n = 0; for (usize i = 0; i < ln && n < cap - 1; i++) out[n++] = lad[i];
+        const u16 *mid = (const u16 *)u"\\Microsoft\\WindowsApps\\";
+        for (int i = 0; mid[i] && n < cap - 1; i++) out[n++] = mid[i];
+        for (int i = 0; target[i] && n < cap - 1; i++) out[n++] = target[i];
+        out[n] = 0;
+        if (GetFileAttributesW(out) != 0xFFFFFFFFu) return;
+    }
+    out[0] = 0;
+}
+HICON sn_pin_icon(const u16 *target) {
+    if (!target || !target[0]) return 0;
+    int keylen = 0; while (target[keylen] && keylen < 259) keylen++;
+    for (int i = 0; i < app_icons_n; i++) {
+        int same = 1;
+        for (int k = 0; k <= keylen; k++) if (app_icon_keys[i][k] != target[k]) { same = 0; break; }
+        if (same) return app_icons[i];
+    }
+    u16 resolved[520];
+    resolve_pin_path(target, resolved, 520);
+    SHFILEINFOW info; info.hIcon = 0; info.iIcon = 0; info.dwAttributes = 0;
+    u32 flags = 0x100u; /* SHGFI_ICON | SHGFI_LARGEICON */
+    if (resolved[0] && SHGetFileInfoW(resolved, 0, &info, sizeof(info), flags) && info.hIcon) {
+        /* got icon */
+    } else if (!resolved[0] && SHGetFileInfoW(target, 0, &info, sizeof(info), flags | 0x10u) && info.hIcon) {
+        /* extension/icon index fallback */
+    }
+    HICON ic = info.hIcon;
+    if (!ic) {
+        u16 exe[260];
+        resolve_pin_path((const u16 *)u"explorer.exe", exe, 260);
+        if (exe[0]) { HICON big = 0; if (PrivateExtractIconsW(exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big; }
+    }
+    if (!ic) ic = LoadIconW(NULL, (LPCWSTR)(usize)32512);
+    if (app_icons_n < 64) {
+        for (int k = 0; k <= keylen; k++) app_icon_keys[app_icons_n][k] = target[k];
+        app_icons[app_icons_n] = ic;
+        app_icons_n++;
+    }
+    return ic;
 }
 
 /* ---------------------------------------------------------------- application icon */
@@ -1438,24 +1649,9 @@ int sn_animations_enabled(void) {
     return on ? 1 : 0;
 }
 int sn_spawn_detached(const u16 *path, const u16 *args) {
-    u16 line[1024]; int n = 0;
-    line[n++] = '"';
-    for (int i = 0; path[i] && n < 1000; i++) line[n++] = path[i];
-    line[n++] = '"'; line[n++] = ' ';
-    for (int i = 0; args && args[i] && n < 1020; i++) line[n++] = args[i];
-    line[n] = 0;
-    return spawn_line(path, line, 0x00000008u | 0x00000200u | 0x08000000u);
+    return launch_async(NULL, path, args && args[0] ? args : NULL);
 }
-int sn_open_uri(const u16 *target) {
-    typedef i64 (WINAPI *se_t)(HANDLE, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, i32);
-    static se_t se = NULL;
-    if (!se) {
-        HMODULE m = (HMODULE)(usize)LoadLibraryW((const u16 *)u"shell32.dll");
-        if (m) se = (se_t)GetProcAddress(m, "ShellExecuteW");
-    }
-    if (!se) return 0;
-    return se(NULL, (LPCWSTR)u"open", target, NULL, NULL, 1) > 32 ? 1 : 0;
-}
+int sn_open_uri(const u16 *target) { return launch_async((const u16 *)u"open", target, NULL); }
 int sn_open_file_location(const u16 *path) {
     return sn_open_uri(path);
 }
@@ -1661,14 +1857,16 @@ extern i32 WINAPI DwmUpdateThumbnailProperties(i64, const void *);
 extern u32 WINAPI MapVirtualKeyW(u32, u32);
 
 void sn_activate(HWND hwnd) {
-    ShowWindow(hwnd, 9);
-    SetForegroundWindow(hwnd);
+    ShowWindowAsync(hwnd, 9);
+    if (!SetForegroundWindow(hwnd)) SwitchToThisWindow(hwnd, 1);
     SetFocus(hwnd);
 }
 
-/* ---- keyboard hook: Win (launcher), Alt+Tab (switcher), Win+V, Win+Shift+S ---- */
+/* ---- keyboard hook: dedicated thread so typing never waits on the bar ---- */
 static HANDLE key_hook = NULL;
-static int key_hook_on = 0;
+static HANDLE key_thread = NULL;
+static volatile i32 key_hook_on = 0;
+static volatile u32 key_tid = 0;
 static int tab_swallow = 0;
 static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
     if (code >= 0 && lparam) {
@@ -1681,7 +1879,7 @@ static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
         int shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
         if (vk == 0x5B || vk == 0x5C) {
             if (down && !(k->flags & 0x80)) sn_event_push(0x9101, 0, 0, 0);
-            return 1;
+            return CallNextHookEx(key_hook, code, wparam, lparam);
         }
         if (vk == 0x09 && alt) {
             if (down) { sn_event_push(0x9102, shift ? 1 : 0, 0, 0); tab_swallow = 1; return 1; }
@@ -1692,13 +1890,30 @@ static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
     }
     return CallNextHookEx(key_hook, code, wparam, lparam);
 }
+static u32 WINAPI key_thread_proc(void *arg) {
+    (void)arg;
+    key_tid = GetCurrentThreadId();
+    key_hook = (HANDLE)(usize)SetWindowsHookExW(13, (void *)key_proc, (HMODULE)(usize)GetModuleHandleW(NULL), 0);
+    if (!key_hook) { key_hook_on = 0; key_tid = 0; return 1; }
+    key_hook_on = 1;
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    UnhookWindowsHookEx(key_hook);
+    key_hook = NULL;
+    key_hook_on = 0;
+    key_tid = 0;
+    return 0;
+}
 int sn_hook_keys(int enable) {
-    if (enable && !key_hook) {
-        key_hook = (HANDLE)(usize)SetWindowsHookExW(13, (void *)key_proc, (HMODULE)(usize)GetModuleHandleW(NULL), 0);
-    } else if (!enable && key_hook) {
-        UnhookWindowsHookEx(key_hook); key_hook = NULL;
+    if (enable && !key_thread) {
+        key_thread = CreateThread(NULL, 0, key_thread_proc, NULL, 0, NULL);
+        for (int i = 0; i < 100 && !key_hook_on && key_thread; i++) Sleep(10);
+    } else if (!enable && key_thread) {
+        if (key_tid) PostThreadMessageW(key_tid, 0x0012u, 0, 0);
+        CloseHandle(key_thread);
+        key_thread = NULL;
+        key_hook_on = 0;
     }
-    key_hook_on = key_hook ? 1 : 0;
     return key_hook_on;
 }
 int sn_hook_active(void) { return key_hook_on; }

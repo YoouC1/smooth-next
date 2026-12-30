@@ -11,8 +11,8 @@
 1 24 "smooth.manifest"
 
 1 VERSIONINFO
-FILEVERSION 0,4,1,0
-PRODUCTVERSION 0,4,1,0
+FILEVERSION 0,5,0,0
+PRODUCTVERSION 0,5,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -25,12 +25,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Smooth Next"
             VALUE "FileDescription", "Smooth Next - Floating Glass Bar for Windows 11"
-            VALUE "FileVersion", "0.4.1.0"
+            VALUE "FileVersion", "0.5.0.0"
             VALUE "InternalName", "smooth"
             VALUE "LegalCopyright", "Copyright (c) 2026 Smooth Next Contributors (GPL-3.0)"
             VALUE "OriginalFilename", "smooth.exe"
             VALUE "ProductName", "Smooth Next"
-            VALUE "ProductVersion", "0.4.1"
+            VALUE "ProductVersion", "0.5.0"
         END
     END
     BLOCK "VarFileInfo"

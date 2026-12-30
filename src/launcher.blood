@@ -44,7 +44,7 @@ pub fn settings_rows() -> Vec<SettingRow> {
     v.push(SettingRow { title: "Clipboard history", key: "clipboard", section: "general", hint: "true / false" })
     v.push(SettingRow { title: "Auto update check", key: "update_check", section: "general", hint: "true / false" })
     v.push(SettingRow { title: "Check for updates", key: "check_update", section: "general", hint: "GitHub release" })
-    v.push(SettingRow { title: "About Smooth Next", key: "about", section: "general", hint: "0.4.1" })
+    v.push(SettingRow { title: "About Smooth Next", key: "about", section: "general", hint: "0.5.0" })
     v
 }
 
@@ -203,5 +203,5 @@ test "version comparison for the updater" {
     assert version_newer("v1.0.0", "0.9.9")
     assert !version_newer("v0.3.1", "0.3.1")
     assert !version_newer("garbage", "0.3.1")
-    assert version_parts("v0.4.1-rc1") is .Some((0u32, 4u32, 1u32))
+    assert version_parts("v0.5.0-rc1") is .Some((0u32, 5u32, 0u32))
 }

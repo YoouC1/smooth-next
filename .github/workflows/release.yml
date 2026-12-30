@@ -70,11 +70,11 @@ jobs:
       - name: Verify PE resources (icon, VERSIONINFO, manifest)
         shell: pwsh
         run: |
-          python scripts/embed_resources.py dist/smooth.exe --check 0.4.1
+          python scripts/embed_resources.py dist/smooth.exe --check 0.5.0
           if ($LASTEXITCODE -ne 0) { throw "PE resource check failed" }
           $vi = (Get-Item .\dist\smooth.exe).VersionInfo
           $vi | Format-List ProductName, ProductVersion, FileVersion, FileDescription, CompanyName, OriginalFilename, LegalCopyright | Out-String | Write-Host
-          if ($vi.ProductVersion -ne '0.4.1') { throw "ProductVersion is '$($vi.ProductVersion)'" }
+          if ($vi.ProductVersion -ne '0.5.0') { throw "ProductVersion is '$($vi.ProductVersion)'" }
           if ($vi.FileDescription -ne 'Smooth Next - Floating Glass Bar for Windows 11') { throw "FileDescription is '$($vi.FileDescription)'" }
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path .\dist\smooth.exe))

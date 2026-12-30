@@ -59,6 +59,19 @@ priv fn rank_of(list: [str], key: str) -> u64 {
     999999u64
 }
 
+/// Stable app identity shared by pins, running windows and icon lookup.
+pub fn app_key(exe: str) -> str {
+    let full = lower_key(exe.trim())
+    if full == "" { return "" }
+    if full.contains("\\") || full.contains("/") {
+        let idx = full.rfind("\\") ?? 0u64
+        let slash = full.rfind("/") ?? 0u64
+        let best = if idx > slash { idx } else { slash }
+        return full[best + 1u64..full.len()].clone()
+    }
+    full
+}
+
 /// Collapse windows into one button per application: order from config, then
 /// pinned apps, then the rest in first-seen order. Hidden apps are dropped.
 pub fn group_windows(rows: Vec<WinRow>, foreground: u64, hidden: [str], order: [str], pins: [str]) -> Vec<AppGroup> {
@@ -66,24 +79,24 @@ pub fn group_windows(rows: Vec<WinRow>, foreground: u64, hidden: [str], order: [
     let keys = Vec.new<str>()
     let exes = Vec.new<str>()
     for i in 0..order.len() {
-        let k = lower_key(order[i])
-        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        let k = app_key(order[i])
+        if hidden_has(hidden, k) || has_key(keys, k) { continue }
         match exe_for_key(rows, pins, k) {
             .Some(ex) => { keys.push(k); exes.push(ex) },
             .None => {}
         }
     }
     for i in 0..pins.len() {
-        let k = lower_key(pins[i])
-        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        let k = app_key(pins[i])
+        if hidden_has(hidden, k) || has_key(keys, k) { continue }
         match exe_for_key(rows, pins, k) {
             .Some(ex) => { keys.push(k); exes.push(ex) },
             .None => {}
         }
     }
     for i in 0..rows.len() {
-        let k = lower_key(rows[i].exe)
-        if contains_key(hidden, k) || has_key(keys, k) { continue }
+        let k = app_key(rows[i].exe)
+        if hidden_has(hidden, k) || has_key(keys, k) { continue }
         keys.push(k)
         exes.push(rows[i].exe.clone())
     }
@@ -94,9 +107,9 @@ pub fn group_windows(rows: Vec<WinRow>, foreground: u64, hidden: [str], order: [
         let wins = Vec.new<WinRow>()
         let title = ""
         let hwnd = 0u64
-        let pinned = contains_key(pins, key)
+        let pinned = pin_has(pins, key)
         for ri in 0..rows.len() {
-            if lower_key(rows[ri].exe) == key {
+            if app_key(rows[ri].exe) == key {
                 let w = WinRow { hwnd: rows[ri].hwnd, exe: rows[ri].exe.clone(), title: rows[ri].title.clone(), minimized: rows[ri].minimized, attention: rows[ri].attention }
                 wins.push(w)
             }
@@ -124,6 +137,15 @@ pub fn group_windows(rows: Vec<WinRow>, foreground: u64, hidden: [str], order: [
     groups
 }
 
+priv fn hidden_has(hidden: [str], k: str) -> bool {
+    for i in 0..hidden.len() { if app_key(hidden[i]) == k { return true } }
+    false
+}
+priv fn pin_has(pins: [str], k: str) -> bool {
+    for i in 0..pins.len() { if app_key(pins[i]) == k { return true } }
+    false
+}
+
 priv fn has_key(keys: [str], k: str) -> bool {
     for i in 0..keys.len() { if keys[i] == k { return true } }
     false
@@ -131,10 +153,10 @@ priv fn has_key(keys: [str], k: str) -> bool {
 
 priv fn exe_for_key(rows: [WinRow], pins: [str], key: str) -> Option<str> {
     for i in 0..rows.len() {
-        if lower_key(rows[i].exe) == key { return Option.Some(rows[i].exe.clone()) }
+        if app_key(rows[i].exe) == key { return Option.Some(rows[i].exe.clone()) }
     }
     for i in 0..pins.len() {
-        if lower_key(pins[i]) == key { return Option.Some(pins[i].clone()) }
+        if app_key(pins[i]) == key { return Option.Some(pins[i].clone()) }
     }
     Option.None
 }
@@ -362,7 +384,7 @@ test "windows are grouped by application and ordered" {
     let empty = Vec.new<str>()
     let g = group_windows(rows, 3u64, empty.view_of(), empty.view_of(), empty.view_of())
     assert g.len() == 2u64
-    assert g[0].key == "c:\\a\\a.exe" && g[0].count == 2u64
+    assert g[0].key == "a.exe" && g[0].count == 2u64
     assert g[0].active && !g[0].minimized && !g[0].attention
     assert g[1].count == 1u64 && g[1].minimized && g[1].attention && !g[1].active
 }
@@ -377,6 +399,19 @@ test "hidden apps are dropped and pinned apps appear" {
     assert g.len() == 1u64
     assert g[0].pinned && g[0].count == 0u64 && g[0].exe == "C:\\P\\p.exe"
     assert g[0].title == "p"
+}
+
+test "bare pins key the same as full running paths" {
+    assert app_key("C:\\Windows\\explorer.exe") == "explorer.exe"
+    assert app_key("explorer.exe") == "explorer.exe"
+    assert app_key("C:/Apps/My/WT.EXE") == "wt.exe"
+    let rows = Vec.new<WinRow>()
+    rows.push(WinRow { hwnd: 1u64, exe: "C:\\Windows\\explorer.exe", title: "Desktop", minimized: false, attention: false })
+    let pins = ["explorer.exe"]
+    let empty = Vec.new<str>()
+    let g = group_windows(rows, 0u64, empty.view_of(), empty.view_of(), pins)
+    assert g.len() == 1u64
+    assert g[0].key == "explorer.exe" && g[0].count == 1u64 && g[0].pinned
 }
 
 test "config order puts chosen apps first" {
@@ -518,4 +553,23 @@ test "reorder_before moves an app in persisted order" {
     let r2 = reorder_before(o.clone(), "d.exe", "b.exe")
     assert r2.len() == 4u64 && r2[0] == "a.exe" && r2[1] == "d.exe" && r2[2] == "b.exe"
     assert reorder_before(o, "a.exe", "a.exe").len() == 3u64
+}
+
+/// Pure icon source decision, mirroring the C extraction order.
+priv fn icon_source(has_window: bool, has_link: bool, has_shell_item: bool, is_store: bool, has_extract: bool) -> str {
+    if has_window { return "window" }
+    if has_link { return "link" }
+    if has_shell_item { return "shell-item" }
+    if is_store { return "package" }
+    if has_extract { return "extract" }
+    "generic"
+}
+
+test "icon source prefers real sources and never letters" {
+    assert icon_source(true, true, true, true, true) == "window"
+    assert icon_source(false, true, true, false, true) == "link"
+    assert icon_source(false, false, true, false, true) == "shell-item"
+    assert icon_source(false, false, false, true, true) == "package"
+    assert icon_source(false, false, false, false, true) == "extract"
+    assert icon_source(false, false, false, false, false) == "generic"
 }

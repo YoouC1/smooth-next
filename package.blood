@@ -1,6 +1,6 @@
 Package {
     name: "smooth-next"
-    version: "0.4.1"
+    version: "0.5.0"
     entry: "smooth_next.main"
     ffi: Ffi {
         symbols: ["*", "@indirect"]

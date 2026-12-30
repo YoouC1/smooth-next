@@ -6,7 +6,7 @@ Smooth Next is a clean-slate reimplementation inspired by [Smooth](https://githu
 It aims to match everything Smooth does and to go further in startup time, memory, idle CPU, animation smoothness and languages.
 It is one native program: no browser engine, no background service, no account.
 
-> **State: 0.4.1.** The Windows program is a real taskbar replacement: a glass bar painted with
+> **State: 0.5.0.** The Windows program is a real taskbar replacement: a glass bar painted with
 > DirectComposition + Direct2D + DirectWrite on a WARP device (GDI fallback when the GPU path is unavailable),
 > closed-form interruptible spring motion, single-instance channel, crash-safe `--guard` and restore record,
 > tray icon and menu, running-app buttons with icons, and clock, audio, network and power pills.
@@ -41,12 +41,19 @@ script (`scripts/benchmark.ps1`). Known limits: multi-monitor panels still ancho
 reference island set, real Windows 11 DWM acrylic screenshots and UIA child-control names are not complete.
 Blood is pinned to `0.0.26`.
 
-0.4.1 turns the Windows build into a finished desktop product: a multi-resolution application icon
-(`assets/smooth.ico`, 16 to 256 px) used by the executable, the window class and the tray, full Windows
-version information, and a documented [security and antivirus note](docs/SECURITY.md) that explains every
-sensitive Win32 API and how to verify a download. `WININET.dll` is no longer a static import.
+0.5.0 fixes the three P0 issues found on real Windows 11:
 
-Release size at 0.4.1: **942592 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
+- **Clicking an icon no longer freezes the PC.** Window enumeration, title reads, icons, launching and focus
+  changes are asynchronous; cross-process messages use bounded `SendMessageTimeoutW`; the global keyboard hook
+  runs on its own thread; the event queue is lock-protected. Clicking a bar icon returns to the UI thread at once.
+- **Real liquid glass on Windows 11.** Bar windows use rounded DWM corners, host-backdrop/accent acrylic blur with
+  the D2D gradient tint over it, a gradient rim and soft shadow; the harsh island outlines are gone. When Windows
+  transparency is off, the bar falls back to the solid palette.
+- **Real app icons, never letters.** Running windows are keyed by app executable name so pinned apps merge with
+  running windows, window icons are extracted on the worker with timeouts, and pins resolve through `SearchPathW`,
+  known folders, `.lnk` / `ShellExecuteW` and `SHGetFileInfoW` icons. The three default pins now find real icons.
+
+Release size at 0.5.0: **948736 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
 
 ## Install (Windows 11, one line)
 

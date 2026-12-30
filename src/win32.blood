@@ -72,9 +72,12 @@ extern service SmoothC {
     fn gfx_present(hwnd: u64, dl: [u8]) -> i32 = "sn_gfx_present";
     fn gfx_detach(hwnd: u64) = "sn_gfx_detach";
     fn gdi_present(hwnd: u64, dl: [u8]) = "sn_gdi_present";
-    fn win_glass(hwnd: u64, dark: i32) = "sn_win_glass";
+    fn win_glass(hwnd: u64, dark: i32, transparent: i32) = "sn_win_glass";
+    fn round_region(hwnd: u64, radius: i32) = "sn_round_region";
     fn set_window_dark(hwnd: u64, dark: i32) = "sn_set_window_dark";
     fn windows_refresh() -> i32 = "sn_windows_refresh";
+    fn windows_request(hwnd: u64) = "sn_windows_request";
+    fn pin_icon(@ptr target: [u16]) -> u64 = "sn_pin_icon";
     fn window_hwnd(i: i32) -> u64 = "sn_window_hwnd";
     fn window_title(i: i32, buf: [u16]) -> u64 = "sn_window_title";
     fn window_exe(i: i32, buf: [u16]) -> u64 = "sn_window_exe";
@@ -418,7 +421,7 @@ fn wndproc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 {
             SmoothC.event_push(0x9106u64, 0u64, 0u64, 0u64)
             return 0i64
         }
-        if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SHOW_BAR || msg == WM_POWERBROADCAST || msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == 0x8007u32 || msg == 0x8008u32 || msg == 0x8009u32 {
+        if msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_SHOW_BAR || msg == WM_POWERBROADCAST || msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == 0x8007u32 || msg == 0x8008u32 || msg == 0x8009u32 || msg == 0x800Au32 {
             SmoothC.event_push(msg.to_u64(), 0u64, 0u64, 0u64)
             return 0i64
         }
@@ -529,7 +532,7 @@ pub fn taskbar_cover_again() -> bool needs { smooth_next.SmoothC, std.sys.Env, s
 
 pub fn stats_line() -> str needs { smooth_next.SmoothC } {
     let p = SmoothC.stats_packed()
-    let s = "Smooth Next 0.4.1 stats: wakeups="
+    let s = "Smooth Next 0.5.0 stats: wakeups="
     s.push(std.text.show(p >> 32u32))
     s.push(" repaints=")
     s.push(std.text.show(p & 0xFFFFFFFFu64))
@@ -690,13 +693,18 @@ fn build_rows(attn: [u64]) -> Vec<WinRow> needs { smooth_next.SmoothC } {
     out
 }
 
-fn build_apps(groups: Vec<AppGroup>, rows: [WinRow]) -> Vec<AppItem> {
+fn build_apps(groups: Vec<AppGroup>, rows: [WinRow]) -> Vec<AppItem> needs { smooth_next.SmoothC } {
     let out = Vec.new<AppItem>()
     for i in 0..groups.len() {
         let g = groups[i]
         let icon = 0u64
         for j in 0..rows.len() {
-            if lower_key(rows[j].exe) == g.key { icon = rows[j].icon; break }
+            if app_key(rows[j].exe) == g.key { icon = rows[j].icon; break }
+        }
+        if icon == 0u64 && g.exe != "" {
+            let iw = wide(g.exe)
+            defer keep(iw)
+            icon = SmoothC.pin_icon(iw.view_of())
         }
         let label = if g.title != "" { g.title.clone() } else { file_stem(g.exe) }
         out.push(AppItem {
@@ -1111,7 +1119,7 @@ pub fn check_update_text() -> str needs { smooth_next.SmoothC, std.sys.Env, std.
         .Some(i) => i,
         .None => return "No release information found"
     }
-    if !version_newer(info.tag, "0.4.1") { return str_cat("Up to date: ", "0.4.1") }
+    if !version_newer(info.tag, "0.5.0") { return str_cat("Up to date: ", "0.5.0") }
     let ep = win_join(ud, "smooth.exe.new")
     let sp = win_join(ud, "SHA256SUMS.txt")
     let ew = wide(info.exe_url)
@@ -1279,6 +1287,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let g0 = scene_geom(edge, dpi0, mon, 0u64, true, 0u32, 0i32)
         let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, g0.win_x, g0.win_y, g0.win_w, g0.win_h, 0u64, 0u64, inst, 0u64)
         if hwnd == 0u64 { return 1u8 }
+        let _ = SmoothC.windows_request(hwnd)
+        let _ = SmoothC.win_glass(hwnd, if dark { 1i32 } else { 0i32 }, if transparent { 1i32 } else { 0i32 })
         let extras = Vec.new<ExtraBar>()
         let mon_n = SmoothC.monitors_refresh()
         let prim_i = SmoothC.primary_index()
@@ -1308,6 +1318,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let aw = wide(a11y)
         defer keep(aw)
         let _ = SmoothC.set_a11y_name(hwnd, aw.view_of())
+        let _ = SmoothC.round_region(hwnd, scale_dpi(18, dpi0))
         let _ = SmoothC.set_window_dark(hwnd, if dark { 1i32 } else { 0i32 })
         SmoothC.audio_set_hwnd(hwnd)
         let _ = SmoothC.shell_hook(hwnd)
@@ -1629,6 +1640,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                                                         snap.light = !dark2
                                                                                         snap.transparent = SmoothC.transparency_enabled() != 0
                                                                                         let _ = SmoothC.set_window_dark(hwnd, if dark2 { 1i32 } else { 0i32 })
+                                                                                        let _ = SmoothC.win_glass(hwnd, if dark2 { 1i32 } else { 0i32 }, if snap.transparent { 1i32 } else { 0i32 })
                                                                                         let _ = SmoothC.hook_keys(if cfg.hotkeys && !trial && cfg.replace_taskbar { 1i32 } else { 0i32 })
                                                                                         if cfg.clipboard { let _ = SmoothC.clipboard_listen(hwnd, 1i32) } else { let _ = SmoothC.clipboard_listen(hwnd, 0i32) }
                                                                                     }
@@ -2215,13 +2227,16 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                         let _ = taskbar_cover_again()
                                                         dirty = true
                                                     } else {
-                                                        if code == 0x9001u64 {
-                                                            if ea == 0x8006u64 {
-                                                                let h = eb
-                                                                if h != 0u64 {
-                                                                    let dup = false
-                                                                    for i in 0..attn.len() { if attn[i] == h { dup = true } }
-                                                                    if !dup { attn.push(h) }
+                                                        if code == 0x9001u64 || code == 0x800Au64 {
+                                                            if code == 0x9001u64 {
+                                                                let _ = SmoothC.windows_request(hwnd)
+                                                                if ea == 0x8006u64 {
+                                                                    let h = eb
+                                                                    if h != 0u64 {
+                                                                        let dup = false
+                                                                        for i in 0..attn.len() { if attn[i] == h { dup = true } }
+                                                                        if !dup { attn.push(h) }
+                                                                    }
                                                                 }
                                                             }
                                                             let pinsn = effective_pins(cfg)
@@ -2234,6 +2249,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                                             dirty = true
                                                         } else {
                                                             if code == WM_DISPLAYCHANGE.to_u64() || code == WM_DPICHANGED.to_u64() || code == WM_SHOW_BAR.to_u64() || code == WM_POWERBROADCAST.to_u64() || code == 0x8007u32 || code == 0x8008u32 || code == 0x8009u32 || code == 0x0320u64 || code == 0x001Au64 {
+                                                                if code == 0x8008u32 || code == WM_DISPLAYCHANGE.to_u64() { let _ = SmoothC.windows_request(hwnd) }
                                                                 refresh_status(mut snap)
                                                                 if code == 0x001Au64 || code == 0x0320u64 {
                                                                     snap.accent = accent_for(cfg)
@@ -2334,6 +2350,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 cur_bar_w = geom.bar_w
                 cur_bar_h = geom.bar_h
                 let _ = User32.set_window_pos(hwnd, 0xFFFFFFFFFFFFFFFFu64, geom.win_x, geom.win_y, geom.win_w, geom.win_h, 0x0050u32)
+                let _ = SmoothC.round_region(hwnd, scale_dpi(18, dpi))
                 dirty = true
             }
             let moving = !Animated.settled(hover, now) || !Animated.settled(appear, now) || !Animated.settled(press, now)
