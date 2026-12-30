@@ -60,6 +60,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "--version exited $($p.ExitCode)" }
           & .\dist\smooth.exe --bogus | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "unknown option should exit 2, got $LASTEXITCODE" }
+          # The unknown-option test intentionally leaves LASTEXITCODE at 2.
+          exit 0
 
       - name: Check PE subsystem is Windows GUI
         shell: pwsh
