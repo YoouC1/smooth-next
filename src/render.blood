@@ -131,7 +131,7 @@ pub fn render_frame_offset(w: i32, h: i32, dx: f32, dy: f32, s: Snapshot) -> Dis
 
     // Islands: running and pinned apps grouped by application.
     if l.apps_island is .Some(r) {
-        draw_island(mut d, x0 + r.x.to_f32(), y0 + r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, true, s.hover_t)
+        draw_island(mut d, x0 + r.x.to_f32(), y0 + r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, s.hover_t)
     }
 
     for i in 0..l.apps.len() {
@@ -225,9 +225,9 @@ pub fn render_frame_offset(w: i32, h: i32, dx: f32, dy: f32, s: Snapshot) -> Dis
     d
 }
 
-priv fn draw_island(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, p: Palette, strong: bool, hover: f32) {
-    let col = if strong { p.card.alpha(0.95f32) } else { p.card.alpha(0.78f32) }
-    d.fill(x, y, w, h, h / 2.0f32, col)
+priv fn draw_island(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, p: Palette, hover: f32) {
+    // Preserve the translucent card colour selected for the current theme.
+    d.fill(x, y, w, h, h / 2.0f32, p.card)
     let hv = hover.clamp(0.0f32, 1.0f32)
     if hv > 0.01f32 {
         d.fill(x, y, w, h, h / 2.0f32, p.raised.alpha(0.35f32 * hv))
@@ -235,5 +235,20 @@ priv fn draw_island(mut d: DisplayList, x: f32, y: f32, w: f32, h: f32, p: Palet
 }
 
 priv fn draw_island_at(mut d: DisplayList, r: Region, x0: f32, y0: f32, p: Palette, hover: f32) {
-    draw_island(mut d, x0 + r.x.to_f32(), y0 + r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, false, hover)
+    draw_island(mut d, x0 + r.x.to_f32(), y0 + r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), p, hover)
+}
+
+test "bar islands preserve translucent theme colours" {
+    for dark in [false, true] {
+        let p = palette(dark, rgb(0x3B82F6u32), 0.62f32)
+        let actual = DisplayList.new()
+        let expected = DisplayList.new()
+        draw_island(mut actual, 2.0f32, 3.0f32, 100.0f32, 30.0f32, p, 0.0f32)
+        let a = if dark { 0.065f32 } else { 0.46f32 }
+        expected.fill(2.0f32, 3.0f32, 100.0f32, 30.0f32, 15.0f32, white().alpha(a))
+        let av = actual.view()
+        let ev = expected.view()
+        assert av.len() == ev.len()
+        for i in 0..av.len() { assert av[i] == ev[i] }
+    }
 }
