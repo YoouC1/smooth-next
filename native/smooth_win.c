@@ -961,6 +961,8 @@ typedef struct { u16 *verb; u16 *target; u16 *args; } LaunchJob;
 static DWORD WINAPI launch_worker(void *p) {
     LaunchJob *j = (LaunchJob *)p;
     if (j) {
+        /* Shell extensions behind .lnk and shell:AppsFolder launches are COM objects. */
+        CoInitializeEx(NULL, 2);
         ShellExecuteW(NULL, j->verb && j->verb[0] ? j->verb : NULL, j->target, j->args, NULL, 5);
         if (j->verb) GlobalFree(j->verb);
         if (j->target) GlobalFree(j->target);
@@ -1038,6 +1040,41 @@ static void resolve_pin_path(const u16 *target, u16 *out, usize cap) {
     }
     out[0] = 0;
 }
+/* IShellItemImageFactory handles .exe, .lnk and shell:AppsFolder\<AUMID> uniformly. */
+extern i32 WINAPI SHCreateItemFromParsingName(const u16 *, void *, const GUID *, void **);
+extern HBITMAP WINAPI CreateBitmap(i32, i32, u32, u32, const void *);
+extern HICON WINAPI CreateIconIndirect(void *);
+static const GUID IID_IShellItemImageFactory = {0xbcc18b79,0xba16,0x442f,{0x80,0xc4,0x8a,0x59,0xc3,0x0c,0x46,0x3b}};
+typedef struct { i32 cx, cy; } IconSize;
+static HICON shell_item_icon(const u16 *path, int px) {
+    if (!path || !path[0]) return 0;
+    void *factory = 0;
+    if (SHCreateItemFromParsingName(path, NULL, &IID_IShellItemImageFactory, &factory) < 0 || !factory) return 0;
+    HBITMAP bmp = 0;
+    IconSize size = { px, px };
+    typedef i32 (WINAPI *getimg_t)(void *, IconSize, i32, HBITMAP *);
+    i32 hr = ((getimg_t)V(factory)[3])(factory, size, 0x4 /* SIIGBF_ICONONLY */, &bmp);
+    REL(factory);
+    if (hr < 0 || !bmp) return 0;
+    struct { i32 type, w, h, stride; u16 planes, bpp; void *bits; } bm;
+    HICON ic = 0;
+    if (GetObjectW(bmp, (i32)sizeof(bm), &bm) && bm.w > 0 && bm.h > 0) {
+        HBITMAP mask = CreateBitmap(bm.w, bm.h, 1, 1, NULL);
+        struct { BOOL icon; DWORD x, y; HBITMAP mask, color; } ii = { 1, 0, 0, mask, bmp };
+        ic = CreateIconIndirect(&ii);
+        if (mask) DeleteObject(mask);
+    }
+    DeleteObject(bmp);
+    return ic;
+}
+static int has_prefix_ci(const u16 *s, const u16 *prefix) {
+    for (int i = 0; prefix[i]; i++) {
+        u16 a = s[i], b = prefix[i];
+        if (a >= 'A' && a <= 'Z') a = (u16)(a + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
 HICON sn_pin_icon(const u16 *target) {
     if (!target || !target[0]) return 0;
     int keylen = 0; while (target[keylen] && keylen < 259) keylen++;
@@ -1052,15 +1089,30 @@ HICON sn_pin_icon(const u16 *target) {
     u32 flags = 0x100u; /* SHGFI_ICON | SHGFI_LARGEICON */
     if (resolved[0] && SHGetFileInfoW(resolved, 0, &info, sizeof(info), flags) && info.hIcon) {
         /* got icon */
-    } else if (!resolved[0] && SHGetFileInfoW(target, 0, &info, sizeof(info), flags | 0x10u) && info.hIcon) {
-        /* extension/icon index fallback */
     }
     HICON ic = info.hIcon;
     if (!ic) {
-        u16 exe[260];
-        resolve_pin_path((const u16 *)u"explorer.exe", exe, 260);
-        if (exe[0]) { HICON big = 0; if (PrivateExtractIconsW(exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big; }
+        CoInitializeEx(NULL, 2);
+        const u16 *src = resolved[0] ? resolved : target;
+        ic = shell_item_icon(src, 32);
+        if (!ic && !resolved[0] && !has_prefix_ci(target, (const u16 *)u"shell:")) {
+            /* Store/MSIX apps are pinned by AUMID. */
+            u16 apps[400]; int n = 0;
+            const u16 *pre = (const u16 *)u"shell:AppsFolder\\";
+            for (int i = 0; pre[i] && n < 380; i++) apps[n++] = pre[i];
+            for (int i = 0; target[i] && n < 398; i++) apps[n++] = target[i];
+            apps[n] = 0;
+            ic = shell_item_icon(apps, 32);
+        }
     }
+    if (!ic && resolved[0]) {
+        HICON big = 0;
+        if (PrivateExtractIconsW(resolved, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big;
+    }
+    if (!ic && !resolved[0] && SHGetFileInfoW(target, 0, &info, sizeof(info), flags | 0x10u) && info.hIcon) {
+        ic = info.hIcon; /* generic icon for the file extension */
+    }
+    /* Never borrow another app's icon (the old fallback showed Explorer's icon for any failure). */
     if (!ic) ic = LoadIconW(NULL, (LPCWSTR)(usize)32512);
     if (app_icons_n < 64) {
         for (int k = 0; k <= keylen; k++) app_icon_keys[app_icons_n][k] = target[k];

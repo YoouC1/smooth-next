@@ -46,14 +46,15 @@ Blood is pinned to `0.0.26`.
 - **Clicking an icon no longer freezes the PC.** Window enumeration, title reads, icons, launching and focus
   changes are asynchronous; cross-process messages use bounded `SendMessageTimeoutW`; the global keyboard hook
   runs on its own thread; the event queue is lock-protected. Clicking a bar icon returns to the UI thread at once.
-- **Real liquid glass on Windows 11.** Bar windows use rounded DWM corners, host-backdrop/accent acrylic blur with
-  the D2D gradient tint over it, a gradient rim and soft shadow; the harsh island outlines are gone. When Windows
-  transparency is off, the bar falls back to the solid palette.
+- **Glass, partial.** Bar windows use rounded DWM corners and a rounded window region, request the legacy accent
+  acrylic backdrop, draw the D2D gradient tint over it, and no longer draw the harsh island outlines. The reference's
+  `Windows.UI.Composition` host-backdrop live blur, soft shadow and gradient rim are not implemented yet, so the
+  Windows 11 blur is not guaranteed. When Windows transparency is off, the bar falls back to the solid palette.
 - **Real app icons, never letters.** Running windows are keyed by app executable name so pinned apps merge with
   running windows, window icons are extracted on the worker with timeouts, and pins resolve through `SearchPathW`,
-  known folders, `.lnk` / `ShellExecuteW` and `SHGetFileInfoW` icons. The three default pins now find real icons.
+  known folders, `SHGetFileInfoW`, `IShellItemImageFactory` (including `shell:AppsFolder` Store apps) and `PrivateExtractIconsW`. The three default pins now find real icons.
 
-Release size at 0.5.0: **948736 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
+Release size at 0.5.0: **951296 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
 
 ## Install (Windows 11, one line)
 
