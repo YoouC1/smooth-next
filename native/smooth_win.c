@@ -365,7 +365,8 @@ static struct {
     int w, h;
     void *d3d, *dxgi, *d2d_factory, *d2d_device, *ctx, *dcomp, *target, *visual, *swapchain, *bitmap, *dwrite;
     void *comp, *comp2, *comp3, *comp4, *comp5, *comp_interop, *comp_desktop, *comp_gfx, *comp_root, *comp_target;
-    void *comp_surface, *comp_surface_interop, *comp_brush, *comp_visual, *comp_backdrop, *comp_host_brush, *comp_children;
+    void *comp_surface, *comp_surface_interop, *comp_brush, *comp_visual, *comp_backdrop, *comp_host_brush, *comp_children, *comp_rim;
+    int rim_dark;
     struct { HICON icon; void *bitmap; } icons[48];
     int icons_n;
 } G;
@@ -377,8 +378,22 @@ static void gfx_release_icons(void) {
 static void gfx_teardown_target(void) {
     G.bound = 0;
     gfx_release_icons();
+    if (G.comp_target) {
+        void *ct = NULL;
+        if (wqi(G.comp_target, &IID_ICompositionTarget, &ct) >= 0 && ct) {
+            ((i32 (WINAPI *)(void *, void *))V(ct)[7])(ct, NULL);
+            REL(ct);
+        }
+        static const GUID iid_closable = {0x30d5a829,0x7fa4,0x4026,{0x83,0xbb,0xd7,0x5b,0xae,0x4e,0xa9,0x9e}};
+        void *closable = NULL;
+        if (wqi(G.comp_target, &iid_closable, &closable) >= 0 && closable) {
+            ((i32 (WINAPI *)(void *))V(closable)[6])(closable);
+            REL(closable);
+        }
+    }
     REL(G.bitmap);
     REL(G.comp_children);
+    REL(G.comp_rim);
     REL(G.comp_backdrop);
     REL(G.comp_host_brush);
     REL(G.comp_brush);
@@ -388,9 +403,83 @@ static void gfx_teardown_target(void) {
     REL(G.comp_target);
     REL(G.comp_root);
     G.hwnd = 0;
+    G.w = 0; G.h = 0;
 }
+
+/* Keep one composition tree per bar window. The active window is in G. */
+#define GFX_WINDOW_FIELDS(X) \
+    X(int, bound) X(HWND, hwnd) X(int, w) X(int, h) X(int, rim_dark) \
+    X(void *, bitmap) X(void *, comp_root) X(void *, comp_target) \
+    X(void *, comp_surface) X(void *, comp_surface_interop) X(void *, comp_brush) \
+    X(void *, comp_visual) X(void *, comp_backdrop) X(void *, comp_host_brush) \
+    X(void *, comp_children) X(void *, comp_rim) X(int, icons_n)
+
+typedef struct {
+#define GFX_DECLARE(type, name) type name;
+    GFX_WINDOW_FIELDS(GFX_DECLARE)
+#undef GFX_DECLARE
+    struct { HICON icon; void *bitmap; } icons[48];
+} GfxWindow;
+#define GFX_MAX_PARKED 31
+static GfxWindow gfx_parked[GFX_MAX_PARKED];
+
+static void gfx_swap_window(GfxWindow *slot) {
+#define GFX_SWAP(type, name) do { type tmp = G.name; G.name = slot->name; slot->name = tmp; } while (0);
+    GFX_WINDOW_FIELDS(GFX_SWAP)
+#undef GFX_SWAP
+    for (int i = 0; i < 48; i++) {
+        HICON icon = G.icons[i].icon;
+        void *bitmap = G.icons[i].bitmap;
+        G.icons[i].icon = slot->icons[i].icon;
+        G.icons[i].bitmap = slot->icons[i].bitmap;
+        slot->icons[i].icon = icon;
+        slot->icons[i].bitmap = bitmap;
+    }
+}
+
+static void gfx_drop_parked(GfxWindow *slot) {
+    GfxWindow active = {0};
+    gfx_swap_window(&active);
+    gfx_swap_window(slot);
+    gfx_teardown_target();
+    gfx_swap_window(&active);
+}
+
+static void gfx_select_window(HWND hwnd) {
+    if (G.bound && G.hwnd == hwnd) return;
+    for (int i = 0; i < GFX_MAX_PARKED; i++) {
+        if (gfx_parked[i].bound && !IsWindow(gfx_parked[i].hwnd)) gfx_drop_parked(&gfx_parked[i]);
+    }
+    if (G.bound && IsWindow(G.hwnd)) {
+        int slot = -1;
+        for (int i = 0; i < GFX_MAX_PARKED; i++) {
+            if (!gfx_parked[i].bound) { slot = i; break; }
+        }
+        if (slot < 0) {
+            /* Preserve the requested window; evict another parked window. */
+            slot = 0;
+            for (int i = 0; i < GFX_MAX_PARKED; i++) {
+                if (gfx_parked[i].hwnd != hwnd) { slot = i; break; }
+            }
+            gfx_drop_parked(&gfx_parked[slot]);
+        }
+        gfx_swap_window(&gfx_parked[slot]);
+    } else {
+        gfx_teardown_target();
+    }
+    for (int i = 0; i < GFX_MAX_PARKED; i++) {
+        if (gfx_parked[i].bound && gfx_parked[i].hwnd == hwnd) {
+            gfx_swap_window(&gfx_parked[i]);
+            break;
+        }
+    }
+}
+
 void sn_gfx_stop(void) {
     gfx_teardown_target();
+    for (int i = 0; i < GFX_MAX_PARKED; i++) {
+        if (gfx_parked[i].bound) gfx_drop_parked(&gfx_parked[i]);
+    }
     REL(G.comp4); REL(G.comp5); REL(G.comp3); REL(G.comp2); REL(G.comp_gfx); REL(G.comp_desktop); REL(G.comp_interop); REL(G.comp);
     REL(G.dcomp); REL(G.ctx); REL(G.d2d_device); REL(G.d2d_factory); REL(G.dxgi); REL(G.d3d); REL(G.dwrite);
     G.ready = 0; G.failed = 0; G.w = G.h = 0;
@@ -462,6 +551,7 @@ static int comp_make_surface(int w, int h) {
 
 
 static void comp_add_rim(int w, int h) {
+    G.rim_dark = glass_dark;
     if (!G.comp4 || !G.comp5) return;
     void *grad = NULL;
     i32 hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp4)[8]))(G.comp4, &grad);
@@ -515,7 +605,14 @@ static void comp_add_rim(int w, int h) {
             ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
             REL(vv);
         }
-        if (G.comp_children) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[9]))(G.comp_children, sv);
+        if (G.comp_children) {
+            void *rim_visual = NULL;
+            if (wqi(sv, &IID_IVisual, &rim_visual) >= 0 && rim_visual) {
+                if (((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[9]))(G.comp_children, rim_visual) >= 0) {
+                    G.comp_rim = rim_visual;
+                } else REL(rim_visual);
+            }
+        }
     }
     REL(sv); REL(shape); REL(geom); REL(gb); REL(lb); REL(grad);
 }
@@ -588,42 +685,58 @@ static int comp_attach_target(HWND hwnd, int w, int h) {
     G.hwnd = hwnd; G.w = w; G.h = h; G.bound = 1;
     return 1;
 }
+static void gfx_refresh_rim(int w, int h) {
+    if (G.comp_rim && G.comp_children) {
+        ((i32 (WINAPI *)(void *, void *))V(G.comp_children)[11])(G.comp_children, G.comp_rim);
+        REL(G.comp_rim);
+    }
+    if (!G.comp_rim) comp_add_rim(w, h);
+}
+
 int sn_gfx_attach(HWND hwnd, int w, int h) {
     if (!sn_gfx_start()) return 0;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
+    gfx_select_window(hwnd);
     if (G.bound && G.hwnd == hwnd) {
         if (w != G.w || h != G.h) {
             if (G.comp_surface_interop) {
-                ((i32 (WINAPI *)(void *, i32, i32))(V(G.comp_surface_interop)[5]))(G.comp_surface_interop, w, h);
+                typedef struct { i32 cx, cy; } SurfaceSize;
+                SurfaceSize size = { w, h };
+                i32 hr = ((i32 (WINAPI *)(void *, SurfaceSize))(V(G.comp_surface_interop)[5]))(G.comp_surface_interop, size);
+                if (hr < 0) { gfx_teardown_target(); return 0; }
                 G.w = w; G.h = h;
-                void *bri = NULL;
-                if (G.comp_visual) {
+                void *visuals[2] = { G.comp_visual, G.comp_backdrop };
+                for (int i = 0; i < 2; i++) {
                     void *vv = NULL;
-                    if (wqi(G.comp_visual, &IID_IVisual, &vv) >= 0 && vv) {
-                        Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+                    if (visuals[i] && wqi(visuals[i], &IID_IVisual, &vv) >= 0 && vv) {
+                        Vec2 vsz = { (float)w, (float)h };
                         ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
                         REL(vv);
                     }
                 }
-                if (G.comp_backdrop) {
-                    void *vv = NULL;
-                    if (wqi(G.comp_backdrop, &IID_IVisual, &vv) >= 0 && vv) {
-                        Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
-                        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
-                        REL(vv);
-                    }
-                }
-                (void)bri;
-                return 1;
+                gfx_refresh_rim(w, h);
+            } else {
+                gfx_teardown_target();
+                return comp_attach_target(hwnd, w, h);
             }
         }
+        if (G.rim_dark != glass_dark) gfx_refresh_rim(w, h);
         return 1;
     }
     return comp_attach_target(hwnd, w, h);
 }
 void sn_gfx_detach(HWND hwnd) {
-    if (G.bound && G.hwnd == hwnd) gfx_teardown_target();
+    if (G.bound && G.hwnd == hwnd) {
+        gfx_teardown_target();
+        return;
+    }
+    for (int i = 0; i < GFX_MAX_PARKED; i++) {
+        if (gfx_parked[i].bound && gfx_parked[i].hwnd == hwnd) {
+            gfx_drop_parked(&gfx_parked[i]);
+            return;
+        }
+    }
 }
 
 static void *icon_d2d_bitmap(HICON icon) {
@@ -676,12 +789,16 @@ static void *icon_d2d_bitmap(HICON icon) {
     return bmp;
 }
 
-static int d2d_draw(const u8 *dl, u64 len) {
+static int d2d_draw(const u8 *dl, u64 len, POINT off) {
     float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     typedef void (WINAPI *clear_t)(void *, const float *);
-    ((clear_t)V(G.ctx)[47])(G.ctx, clear);
-    typedef i32 (WINAPI *beg_t)(void *);
+    typedef void (WINAPI *beg_t)(void *);
+    typedef struct { float m11, m12, m21, m22, dx, dy; } DrawMatrix;
+    DrawMatrix transform = { 1.0f, 0.0f, 0.0f, 1.0f, (float)off.x, (float)off.y };
+    ((void (WINAPI *)(void *, float, float))V(G.ctx)[51])(G.ctx, 96.0f, 96.0f);
     ((beg_t)V(G.ctx)[48])(G.ctx);
+    ((void (WINAPI *)(void *, const DrawMatrix *))V(G.ctx)[30])(G.ctx, &transform);
+    ((clear_t)V(G.ctx)[47])(G.ctx, clear);
     u64 at = 0;
     while (at + sizeof(Cmd) <= len) {
         const Cmd *c = (const Cmd *)(dl + at);
@@ -772,7 +889,8 @@ static int d2d_draw(const u8 *dl, u64 len) {
 int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
     stat_paint++;
     if (!G.ready) return 0;
-    if (!G.bound || G.hwnd != hwnd) {
+    gfx_select_window(hwnd);
+    if (G.rim_dark != glass_dark || !G.bound || G.hwnd != hwnd) {
         RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
         if (!sn_gfx_attach(hwnd, rc.right - rc.left, rc.bottom - rc.top)) return 0;
     }
@@ -783,11 +901,11 @@ int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
     if (hr < 0 || !dc) return 0;
     void *saved = G.ctx;
     G.ctx = dc;
-    int ok = d2d_draw(dl, len);
+    int ok = d2d_draw(dl, len, off);
     G.ctx = saved;
-    ((i32 (WINAPI *)(void *))(V(G.comp_surface_interop)[4]))(G.comp_surface_interop);
+    i32 end_hr = ((i32 (WINAPI *)(void *))(V(G.comp_surface_interop)[4]))(G.comp_surface_interop);
     REL(dc);
-    return ok ? 1 : 0;
+    return ok && end_hr >= 0 ? 1 : 0;
 }
 
 /* ---------------------------------------------------------------- DWM glass */

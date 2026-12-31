@@ -24,3 +24,10 @@ to the current tree at the commit that introduced this file.
 - Freeze fix: present. `WH_KEYBOARD_LL` runs on a dedicated thread raised to `THREAD_PRIORITY_TIME_CRITICAL` with its own `GetMessageW` loop; titles and window icons use `SendMessageTimeoutW` with a 200 ms limit on a worker; activation uses `ShowWindowAsync`; launches run on a worker. The callback still takes the short event-queue spin lock, and `SetForegroundWindow` remains on the UI thread.
 - Glass: `CreateHostBackdropBrush` composition tree, D2D content surface and gradient rim are implemented. Saturation and unclipped NineGrid shadow remain follow-up items; actual Windows 11 visuals are unverified from this Linux box.
 - Icons: real sources are wired, including `IShellItemImageFactory` and off-worker AUMID/package lookup for `ApplicationFrameHost.exe` windows. Not verified on real Windows 11.
+
+## Rendering review of the composition branch
+
+- Each bar window now retains its own composition tree (up to 32 windows), with explicit cleanup when a window is detached or destroyed.
+- The surface resize call passes a single `SIZE` value, as required by the Windows SDK. Resizing also updates the gradient rim.
+- Direct2D clears the surface inside the drawing session and applies the offset returned by the composition surface.
+- Verified on Linux: Blood 0.0.26 check, lint, 89 tests, and Windows x64 build with embedded resources. A host test exercised the window-state switching code. Not verified on real Windows 11.
