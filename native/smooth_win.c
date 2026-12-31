@@ -58,6 +58,9 @@ extern LRESULT WINAPI SendMessageTimeoutW(HWND, u32, WPARAM, LPARAM, u32, u32, u
 extern HANDLE WINAPI CreateThread(void *, usize, u32 (WINAPI *)(void *), void *, u32, u32 *);
 extern BOOL WINAPI PostThreadMessageW(u32, u32, WPARAM, LPARAM);
 extern i32 WINAPI SwitchToThisWindow(HWND, BOOL);
+extern i32 WINAPI SetThreadPriority(HANDLE, i32);
+extern HANDLE WINAPI GetCurrentThread(void);
+extern i32 WINAPI GetApplicationUserModelId(HANDLE, u32 *, LPWSTR);
 extern u32 WINAPI GetFileAttributesW(LPCWSTR);
 extern HANDLE WINAPI GlobalAlloc(u32, usize);
 extern HANDLE WINAPI GlobalFree(HANDLE);
@@ -284,12 +287,85 @@ static void sn_log_hr(const char *what, i32 hr) {
     sn_log_text("smooth-next: graphics fallback\n");
 }
 
+/* ---------------------------------------------------------------- Windows.UI.Composition (WinRT) */
+typedef struct { float width, height; } WfSize;
+typedef struct { float x, y, z; } Vec3;
+typedef struct { float x, y, z, w; } Vec4;
+typedef struct { float x, y; } Vec2;
+
+static const GUID IID_ICompositor = {0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,0x06,0x00,0x36,0xd8}};
+static const GUID IID_ICompositor2 = {0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}};
+static const GUID IID_ICompositor3 = {0xc9dd8ef0,0x6eb1,0x4e3c,{0xa6,0x58,0x67,0x5d,0x9c,0x64,0xd4,0xab}};
+static const GUID IID_ICompositor4 = {0xae47e78a,0x7910,0x4425,{0xa4,0x82,0xa0,0x5b,0x75,0x8a,0xdc,0xe9}};
+static const GUID IID_ICompositor5 = {0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}};
+static const GUID IID_ICompositionTarget = {0xa1bea8ba,0xd726,0x4663,{0x81,0x29,0x6b,0x5e,0x79,0x27,0xff,0xa6}};
+static const GUID IID_IVisual = {0x117e202d,0xa859,0x4c89,{0x87,0x3b,0xc2,0xaa,0x56,0x67,0x88,0xe3}};
+static const GUID IID_ISpriteVisual = {0x08e05581,0x1ad1,0x4f97,{0x97,0x57,0x40,0x2d,0x76,0xe4,0x23,0x3b}};
+static const GUID IID_ISpriteVisual2 = {0x588c9664,0x997a,0x4850,{0x91,0xfe,0x53,0xcb,0x58,0xf8,0x1c,0xe9}};
+static const GUID IID_IContainerVisual = {0x02f6bc74,0xed20,0x4773,{0xaf,0xe6,0xd4,0x9b,0x4a,0x93,0xdb,0x32}};
+static const GUID IID_ICompositionSurfaceBrush = {0xad016d79,0x1e4c,0x4c0d,{0x9c,0x29,0x83,0x33,0x8c,0x87,0xc1,0x62}};
+static const GUID IID_ICompositionDrawingSurface = {0xa166c300,0xfad0,0x4d11,{0x9e,0x67,0xe4,0x33,0x16,0x2f,0xf4,0x9e}};
+static const GUID IID_ICompositionGraphicsDevice = {0xfb22c6e1,0x80a2,0x4667,{0x99,0x36,0xdb,0xea,0xf6,0xee,0xfe,0x95}};
+static const GUID IID_ICompositionDrawingSurfaceInterop = {0xfd04e6e3,0xfe0c,0x4c3c,{0xab,0x19,0xa0,0x76,0x01,0xa5,0x76,0xee}};
+static const GUID IID_ICompositorInterop = {0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}};
+static const GUID IID_ICompositorDesktopInterop = {0x29e691fa,0x4567,0x4dca,{0xb3,0x19,0xd0,0xf2,0x07,0xeb,0x68,0x07}};
+static const GUID IID_IDesktopWindowTarget = {0x6329d6ca,0x3366,0x490e,{0x9d,0xb3,0x25,0x31,0x29,0x29,0xac,0x51}};
+static const GUID IID_ID2D1DeviceContext = {0xe8f7fe7a,0x191c,0x466d,{0xad,0x95,0x97,0x56,0x78,0xbd,0xa9,0x98}};
+static const GUID IID_ICompositionGraphicsDeviceInterop = {0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
+static const GUID IID_ICompositionGradientBrush = {0x1d9709e0,0xffc6,0x4c0e,{0xa9,0xab,0x34,0x14,0x4d,0x4c,0x90,0x98}};
+static const GUID IID_ICompositionLinearGradientBrush = {0x983bc519,0xa9db,0x413c,{0xa2,0xd8,0x2a,0x90,0x56,0xfc,0x52,0x5e}};
+static const GUID IID_IShapeVisual = {0xf2bd13c3,0xba7e,0x4b0f,{0x91,0x26,0xff,0xb7,0x53,0x6b,0x81,0x76}};
+static const GUID IID_ICompositionSpriteShape = {0x401b61bb,0x0007,0x4363,{0xb1,0xf3,0x6b,0xcc,0x00,0x3f,0xb8,0x3e}};
+static const GUID IID_ICompositionRoundedRectangleGeometry = {0x8770c822,0x1d50,0x4b8b,{0xb0,0x13,0x7c,0x9a,0x0e,0x46,0x93,0x5f}};
+typedef struct { u8 A, R, G, B; } WfColor;
+static int glass_dark = 1;
+
+static int rt_ready = 0;
+static int (WINAPI *pRoInitialize)(i32) = NULL;
+static i32 (WINAPI *pWindowsCreateString)(const u16 *, u32, void **) = NULL;
+static i32 (WINAPI *pRoActivateInstance)(void *, void **) = NULL;
+static i32 (WINAPI *pCreateDispatcherQueueController)(u32, void *, void **) = NULL;
+
+static int winrt_init(void) {
+    if (rt_ready) return 1;
+    HMODULE cb = (HMODULE)(usize)LoadLibraryW((const u16 *)u"combase.dll");
+    if (!cb) return 0;
+    pRoInitialize = (int (WINAPI *)(i32))GetProcAddress(cb, "RoInitialize");
+    pWindowsCreateString = (i32 (WINAPI *)(const u16 *, u32, void **))GetProcAddress(cb, "WindowsCreateString");
+    pRoActivateInstance = (i32 (WINAPI *)(void *, void **))GetProcAddress(cb, "RoActivateInstance");
+    pCreateDispatcherQueueController = (i32 (WINAPI *)(u32, void *, void **))GetProcAddress(cb, "CreateDispatcherQueueController");
+    if (!pRoInitialize || !pWindowsCreateString || !pRoActivateInstance) return 0;
+    pRoInitialize(0);
+    HMODULE cmx = (HMODULE)(usize)LoadLibraryW((const u16 *)u"CoreMessaging.dll");
+    if (cmx) {
+        typedef struct { u32 size; i32 threadType; i32 apartmentType; } DqOpts;
+        i32 (WINAPI *mkdq)(DqOpts, void **) = (i32 (WINAPI *)(DqOpts, void **))GetProcAddress(cmx, "CreateDispatcherQueueController");
+        if (mkdq) { DqOpts o = { 12u, 2, 2 }; void *dq = NULL; mkdq(o, &dq); }
+    }
+    rt_ready = 1;
+    return 1;
+}
+static i32 wqi(void *obj, const GUID *iid, void **out) {
+    *out = NULL;
+    if (!obj) return -1;
+    return ((i32 (WINAPI *)(void *, const GUID *, void **))(V(obj)[0]))(obj, iid, out);
+}
+static void *hstring(const u16 *s) {
+    void *h = NULL;
+    if (!pWindowsCreateString) return NULL;
+    u32 n = 0; while (s[n] && n < 512) n++;
+    pWindowsCreateString(s, n, &h);
+    return h;
+}
+
 /* ---------------------------------------------------------------- graphics state */
 static struct {
     int ready, bound, failed;
     HWND hwnd;
     int w, h;
     void *d3d, *dxgi, *d2d_factory, *d2d_device, *ctx, *dcomp, *target, *visual, *swapchain, *bitmap, *dwrite;
+    void *comp, *comp2, *comp3, *comp4, *comp5, *comp_interop, *comp_desktop, *comp_gfx, *comp_root, *comp_target;
+    void *comp_surface, *comp_surface_interop, *comp_brush, *comp_visual, *comp_backdrop, *comp_host_brush, *comp_children;
     struct { HICON icon; void *bitmap; } icons[48];
     int icons_n;
 } G;
@@ -302,13 +378,20 @@ static void gfx_teardown_target(void) {
     G.bound = 0;
     gfx_release_icons();
     REL(G.bitmap);
-    REL(G.swapchain);
-    REL(G.visual);
-    REL(G.target);
+    REL(G.comp_children);
+    REL(G.comp_backdrop);
+    REL(G.comp_host_brush);
+    REL(G.comp_brush);
+    REL(G.comp_visual);
+    REL(G.comp_surface_interop);
+    REL(G.comp_surface);
+    REL(G.comp_target);
+    REL(G.comp_root);
     G.hwnd = 0;
 }
 void sn_gfx_stop(void) {
     gfx_teardown_target();
+    REL(G.comp4); REL(G.comp5); REL(G.comp3); REL(G.comp2); REL(G.comp_gfx); REL(G.comp_desktop); REL(G.comp_interop); REL(G.comp);
     REL(G.dcomp); REL(G.ctx); REL(G.d2d_device); REL(G.d2d_factory); REL(G.dxgi); REL(G.d3d); REL(G.dwrite);
     G.ready = 0; G.failed = 0; G.w = G.h = 0;
 }
@@ -327,7 +410,6 @@ int sn_gfx_start(void) {
     hr = ((qi_t)V(d3d)[0])(d3d, &IID_IDXGIDevice, &dxgi);
     if (hr < 0 || !dxgi) { sn_gfx_stop(); G.failed = 1; return 0; }
     G.dxgi = dxgi;
-
     void *factory = 0;
     hr = D2D1CreateFactory(0, &IID_ID2D1Factory1, NULL, &factory);
     if (hr < 0 || !factory) { sn_gfx_stop(); G.failed = 1; return 0; }
@@ -342,83 +424,204 @@ int sn_gfx_start(void) {
     hr = ((create_ctx_t)V(device)[4])(device, 0, &ctx);
     if (hr < 0 || !ctx) { sn_gfx_stop(); G.failed = 1; return 0; }
     G.ctx = ctx;
-
-    void *dc = 0;
-    hr = DCompositionCreateDevice(dxgi, &IID_IDCompositionDevice, &dc);
-    if (hr < 0 || !dc) { sn_gfx_stop(); G.failed = 1; return 0; }
-    G.dcomp = dc;
     void *dw = 0;
     hr = DWriteCreateFactory(0, &IID_IDWriteFactory, &dw);
     if (hr < 0 || !dw) { sn_gfx_stop(); G.failed = 1; return 0; }
     G.dwrite = dw;
+    if (!winrt_init()) { sn_gfx_stop(); G.failed = 1; return 0; }
+    void *hs = hstring((const u16 *)u"Windows.UI.Composition.Compositor");
+    if (!hs) { sn_gfx_stop(); G.failed = 1; return 0; }
+    void *insp = NULL;
+    hr = pRoActivateInstance(hs, &insp);
+    if (hr < 0 || !insp) { sn_gfx_stop(); G.failed = 1; return 0; }
+    wqi(insp, &IID_ICompositor, &G.comp);
+    REL(insp);
+    if (!G.comp) { sn_gfx_stop(); G.failed = 1; return 0; }
+    wqi(G.comp, &IID_ICompositor2, &G.comp2);
+    wqi(G.comp, &IID_ICompositor3, &G.comp3);
+    wqi(G.comp, &IID_ICompositor4, &G.comp4);
+    wqi(G.comp, &IID_ICompositor5, &G.comp5);
+    wqi(G.comp, &IID_ICompositorInterop, &G.comp_interop);
+    wqi(G.comp, &IID_ICompositorDesktopInterop, &G.comp_desktop);
+    if (!G.comp3 || !G.comp_desktop || !G.comp_interop) { sn_gfx_stop(); G.failed = 1; return 0; }
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp_interop)[5]))(G.comp_interop, G.d2d_device, &G.comp_gfx);
+    if (hr < 0 || !G.comp_gfx) { sn_gfx_stop(); G.failed = 1; return 0; }
     G.ready = 1;
     return 1;
 }
 
-static int gfx_target_bitmap(void) {
-    void *surface = 0;
-    typedef i32 (WINAPI *getbuf_t)(void *, u32, const GUID *, void **);
-    i32 hr = ((getbuf_t)V(G.swapchain)[9])(G.swapchain, 0, &IID_IDXGISurface, &surface);
-    if (hr < 0 || !surface) return 0;
-    BitmapProps bp = { 87, 1, 96.0f, 96.0f, 1, 0, NULL };
-    void *bmp = 0;
-    typedef i32 (WINAPI *cbfs_t)(void *, void *, const void *, void **);
-    hr = ((cbfs_t)V(G.ctx)[62])(G.ctx, surface, &bp, &bmp);
-    REL(surface);
-    if (hr < 0 || !bmp) return 0;
-    REL(G.bitmap);
-    G.bitmap = bmp;
-    typedef void (WINAPI *sett_t)(void *, void *);
-    ((sett_t)V(G.ctx)[74])(G.ctx, bmp);
+static int comp_make_surface(int w, int h) {
+    REL(G.comp_surface_interop);
+    REL(G.comp_surface);
+    WfSize sz; sz.width = (float)w; sz.height = (float)h;
+    i32 hr = ((i32 (WINAPI *)(void *, WfSize, u32, u32, void **))(V(G.comp_gfx)[6]))(G.comp_gfx, sz, 87u, 1u, &G.comp_surface);
+    if (hr < 0 || !G.comp_surface) return 0;
+    if (wqi(G.comp_surface, &IID_ICompositionDrawingSurfaceInterop, &G.comp_surface_interop) < 0 || !G.comp_surface_interop) return 0;
     return 1;
 }
 
+
+static void comp_add_rim(int w, int h) {
+    if (!G.comp4 || !G.comp5) return;
+    void *grad = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp4)[8]))(G.comp4, &grad);
+    if (hr < 0 || !grad) return;
+    void *gb = NULL, *lb = NULL;
+    wqi(grad, &IID_ICompositionGradientBrush, &gb);
+    wqi(grad, &IID_ICompositionLinearGradientBrush, &lb);
+    if (gb) {
+        void *coll = NULL;
+        ((i32 (WINAPI *)(void *, void **))(V(gb)[10]))(gb, &coll);
+        void *s0 = NULL, *s1 = NULL;
+        WfColor c0 = { glass_dark ? (u8)(0.16f * 255.0f) : (u8)(0.70f * 255.0f), 255, 255, 255 };
+        WfColor c1 = { glass_dark ? (u8)(0.048f * 255.0f) : (u8)(0.21f * 255.0f), 255, 255, 255 };
+        ((i32 (WINAPI *)(void *, float, WfColor, void **))(V(G.comp4)[7]))(G.comp4, 0.0f, c0, &s0);
+        ((i32 (WINAPI *)(void *, float, WfColor, void **))(V(G.comp4)[7]))(G.comp4, 1.0f, c1, &s1);
+        if (coll && s0) ((i32 (WINAPI *)(void *, void *))(V(coll)[13]))(coll, s0);
+        if (coll && s1) ((i32 (WINAPI *)(void *, void *))(V(coll)[13]))(coll, s1);
+        REL(s0); REL(s1); REL(coll);
+    }
+    if (lb) {
+        Vec2 p0 = { 0.0f, 0.0f }, p1 = { 0.0f, 1.0f };
+        ((i32 (WINAPI *)(void *, Vec2))(V(lb)[9]))(lb, p0);
+        ((i32 (WINAPI *)(void *, Vec2))(V(lb)[7]))(lb, p1);
+    }
+    void *geom = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[20]))(G.comp5, &geom);
+    if (hr < 0 || !geom) { REL(gb); REL(lb); REL(grad); return; }
+    Vec2 gs = { (float)w, (float)h }, go = { 0.0f, 0.0f }, cr = { 18.0f, 18.0f };
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[9]))(geom, go);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[11]))(geom, gs);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[7]))(geom, cr);
+    void *shape = NULL;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp5)[23]))(G.comp5, geom, &shape);
+    if (hr >= 0 && shape) {
+        ((i32 (WINAPI *)(void *, void *))(V(shape)[13]))(shape, grad);
+        ((i32 (WINAPI *)(void *, float))(V(shape)[28]))(shape, 1.0f);
+    }
+    void *sv = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[21]))(G.comp5, &sv);
+    if (hr >= 0 && sv) {
+        void *ivs = NULL;
+        if (wqi(sv, &IID_IShapeVisual, &ivs) >= 0 && ivs) {
+            void *vec = NULL;
+            ((i32 (WINAPI *)(void *, void **))(V(ivs)[6]))(ivs, &vec);
+            if (vec && shape) ((i32 (WINAPI *)(void *, void *))(V(vec)[13]))(vec, shape);
+            REL(vec); REL(ivs);
+        }
+        void *vv = NULL;
+        if (wqi(sv, &IID_IVisual, &vv) >= 0 && vv) {
+            Vec2 vsz = { (float)w, (float)h };
+            ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+            REL(vv);
+        }
+        if (G.comp_children) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[9]))(G.comp_children, sv);
+    }
+    REL(sv); REL(shape); REL(geom); REL(gb); REL(lb); REL(grad);
+}
+
+static int comp_attach_target(HWND hwnd, int w, int h) {
+    gfx_teardown_target();
+    if (!G.ready) return 0;
+    if (!comp_make_surface(w, h)) return 0;
+    void *target = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, HWND, BOOL, void **))(V(G.comp_desktop)[3]))(G.comp_desktop, hwnd, 0, &target);
+    if (hr < 0 || !target) { gfx_teardown_target(); return 0; }
+    G.comp_target = target;
+    void *ct = NULL;
+    if (wqi(target, &IID_ICompositionTarget, &ct) < 0 || !ct) { gfx_teardown_target(); return 0; }
+    void *root = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[9]))(G.comp, &root);
+    if (hr < 0 || !root) { REL(ct); gfx_teardown_target(); return 0; }
+    G.comp_root = root;
+    void *contain = NULL;
+    if (wqi(root, &IID_IContainerVisual, &contain) >= 0 && contain) {
+        ((i32 (WINAPI *)(void *, void **))(V(contain)[6]))(contain, &G.comp_children);
+        REL(contain);
+    }
+    // host backdrop sprite
+    void *hb = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp3)[6]))(G.comp3, &hb);
+    if (hr < 0 || !hb) {
+        WfColor fc = { glass_dark ? 0xE6u : 0xF2u, glass_dark ? 0x18u : 0xF2u, glass_dark ? 0x16u : 0xF2u, glass_dark ? 0x14u : 0xF2u };
+        ((i32 (WINAPI *)(void *, WfColor, void **))(V(G.comp)[8]))(G.comp, fc, &hb);
+    }
+    if (hb) {
+        G.comp_host_brush = hb;
+        void *bv = NULL;
+        hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[22]))(G.comp, &bv);
+        if (hr >= 0 && bv) {
+            G.comp_backdrop = bv;
+            ((i32 (WINAPI *)(void *, void *))(V(bv)[7]))(bv, hb);
+            void *vv = NULL;
+            if (wqi(bv, &IID_IVisual, &vv) >= 0 && vv) {
+                Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+                ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+                ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+            }
+        }
+    }
+    // content sprite with surface brush
+    void *brush = NULL;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp)[24]))(G.comp, G.comp_surface, &brush);
+    if (hr < 0 || !brush) { REL(ct); gfx_teardown_target(); return 0; }
+    G.comp_brush = brush;
+    void *cv = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[22]))(G.comp, &cv);
+    if (hr < 0 || !cv) { REL(ct); gfx_teardown_target(); return 0; }
+    G.comp_visual = cv;
+    ((i32 (WINAPI *)(void *, void *))(V(cv)[7]))(cv, brush);
+    void *vv = NULL;
+    if (wqi(cv, &IID_IVisual, &vv) >= 0 && vv) {
+        Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+        ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+    }
+    // root children: backdrop bottom, content top
+    if (G.comp_children) {
+        if (G.comp_backdrop) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[8]))(G.comp_children, G.comp_backdrop);
+        if (G.comp_visual) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[9]))(G.comp_children, G.comp_visual);
+    }
+    comp_add_rim(w, h);
+    ((i32 (WINAPI *)(void *, void *))(V(ct)[7]))(ct, root); /* ICompositionTarget::put_Root */
+    REL(ct);
+    G.hwnd = hwnd; G.w = w; G.h = h; G.bound = 1;
+    return 1;
+}
 int sn_gfx_attach(HWND hwnd, int w, int h) {
     if (!sn_gfx_start()) return 0;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     if (G.bound && G.hwnd == hwnd) {
         if (w != G.w || h != G.h) {
-            typedef i32 (WINAPI *rb_t)(void *, u32, u32, u32, u32, u32);
-            ((rb_t)V(G.swapchain)[13])(G.swapchain, 0, (u32)w, (u32)h, 87, 0);
-            G.w = w; G.h = h;
-            if (!gfx_target_bitmap()) { gfx_teardown_target(); return 0; }
+            if (G.comp_surface_interop) {
+                ((i32 (WINAPI *)(void *, i32, i32))(V(G.comp_surface_interop)[5]))(G.comp_surface_interop, w, h);
+                G.w = w; G.h = h;
+                void *bri = NULL;
+                if (G.comp_visual) {
+                    void *vv = NULL;
+                    if (wqi(G.comp_visual, &IID_IVisual, &vv) >= 0 && vv) {
+                        Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+                        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+                        REL(vv);
+                    }
+                }
+                if (G.comp_backdrop) {
+                    void *vv = NULL;
+                    if (wqi(G.comp_backdrop, &IID_IVisual, &vv) >= 0 && vv) {
+                        Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+                        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+                        REL(vv);
+                    }
+                }
+                (void)bri;
+                return 1;
+            }
         }
         return 1;
     }
-    gfx_teardown_target();
-    void *factory2 = 0;
-    typedef i32 (WINAPI *gp_t)(void *, const GUID *, void **);
-    i32 hr = ((gp_t)V(G.dxgi)[6])(G.dxgi, &IID_IDXGIFactory2, &factory2);
-    if (hr < 0 || !factory2) return 0;
-    /* Full DXGI_SWAP_CHAIN_DESC1: 12 fields. Composition swap chains need a flip
-       swap effect and premultiplied alpha, with two buffers. */
-    typedef struct { u32 width, height, format, stereo, count, quality, usage, buffer_count, scaling, swap_effect, alpha_mode, flags; } Desc1;
-    Desc1 d = { (u32)w, (u32)h, 87, 0, 1, 0, 0x20, 2, 0, 3, 1, 0 };
-    void *sc = 0;
-    typedef i32 (WINAPI *csc_t)(void *, void *, const void *, void *, void **);
-    hr = ((csc_t)V(factory2)[24])(factory2, G.d3d, &d, NULL, &sc);
-    REL(factory2);
-    if (hr < 0 || !sc) { sn_log_hr("CreateSwapChainForComposition", hr); return 0; }
-    G.swapchain = sc; G.w = w; G.h = h;
-    void *target = 0, *visual = 0;
-    typedef i32 (WINAPI *tg_t)(void *, void *, BOOL, void **);
-    hr = ((tg_t)V(G.dcomp)[6])(G.dcomp, hwnd, 1, &target);
-    if (hr < 0 || !target) { sn_log_hr("CreateTargetForHwnd", hr); gfx_teardown_target(); return 0; }
-    G.target = target;
-    typedef i32 (WINAPI *cv_t)(void *, void **);
-    hr = ((cv_t)V(G.dcomp)[7])(G.dcomp, &visual);
-    if (hr < 0 || !visual) { gfx_teardown_target(); return 0; }
-    G.visual = visual;
-    typedef i32 (WINAPI *seto_t)(void *, void *);
-    ((seto_t)V(G.visual)[15])(G.visual, G.swapchain); /* SetContent */
-    ((seto_t)V(G.target)[3])(G.target, G.visual);     /* SetRoot */
-    ((i32 (WINAPI *)(void *))V(G.dcomp)[3])(G.dcomp); /* Commit */
-    if (!gfx_target_bitmap()) { gfx_teardown_target(); return 0; }
-    G.hwnd = hwnd; G.bound = 1;
-    return 1;
+    return comp_attach_target(hwnd, w, h);
 }
-
 void sn_gfx_detach(HWND hwnd) {
     if (G.bound && G.hwnd == hwnd) gfx_teardown_target();
 }
@@ -573,15 +776,23 @@ int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
         RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
         if (!sn_gfx_attach(hwnd, rc.right - rc.left, rc.bottom - rc.top)) return 0;
     }
-    if (!d2d_draw(dl, len)) return 0;
-    typedef i32 (WINAPI *pres_t)(void *, u32, u32);
-    ((pres_t)V(G.swapchain)[8])(G.swapchain, 1, 0);
-    ((i32 (WINAPI *)(void *))V(G.dcomp)[3])(G.dcomp);
-    return 1;
+    if (!G.comp_surface_interop) return 0;
+    void *dc = NULL;
+    POINT off; off.x = 0; off.y = 0;
+    i32 hr = ((i32 (WINAPI *)(void *, void *, const GUID *, void **, POINT *))(V(G.comp_surface_interop)[3]))(G.comp_surface_interop, NULL, &IID_ID2D1DeviceContext, &dc, &off);
+    if (hr < 0 || !dc) return 0;
+    void *saved = G.ctx;
+    G.ctx = dc;
+    int ok = d2d_draw(dl, len);
+    G.ctx = saved;
+    ((i32 (WINAPI *)(void *))(V(G.comp_surface_interop)[4]))(G.comp_surface_interop);
+    REL(dc);
+    return ok ? 1 : 0;
 }
 
 /* ---------------------------------------------------------------- DWM glass */
 void sn_win_glass(HWND hwnd, int dark, int transparent) {
+    glass_dark = dark ? 1 : 0;
     u32 v = dark ? 1u : 0u;
     DwmSetWindowAttribute(hwnd, 20, &v, 4);
     u32 corner = 2u;
@@ -832,6 +1043,58 @@ static int win_title(HWND h, u16 *buf, int cap) {
     buf[cap - 1] = 0;
     return got > 0 ? 1 : 0;
 }
+static HICON shell_item_icon(const u16 *path, int px);
+static u16 pkg_keys[64][260];
+static HICON pkg_icons[64];
+static int pkg_icons_n = 0;
+static void win_package_aumid(HWND h, const u16 *exe, u16 *aumid, usize cap) {
+    aumid[0] = 0;
+    if (!exe) return;
+    int is_frame = 0;
+    {
+        const u16 *needle = (const u16 *)u"applicationframehost.exe";
+        int j = 0;
+        for (int i = 0; exe[i]; i++) {
+            u16 c = exe[i];
+            if (c >= 'A' && c <= 'Z') c = (u16)(c + 32);
+            if (needle[j] && c == needle[j]) j++;
+            else if (c == '\\' || c == '/') j = 0;
+        }
+        is_frame = (needle[j] == 0);
+    }
+    if (!is_frame) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    HWND child = FindWindowExW(h, NULL, (const u16 *)u"Windows.UI.Core.CoreWindow", NULL);
+    if (child) GetWindowThreadProcessId(child, &pid);
+    if (!pid) return;
+    HANDLE p = OpenProcess(0x1000, 0, pid);
+    if (!p) return;
+    u32 n = (u32)(cap - 1);
+    if (GetApplicationUserModelId(p, &n, aumid) != 0) aumid[0] = 0;
+    CloseHandle(p);
+    if (aumid[0]) aumid[cap - 1] = 0;
+}
+static HICON package_icon(const u16 *aumid) {
+    for (int i = 0; i < pkg_icons_n; i++) {
+        int same = 1;
+        for (int k = 0; k < 260; k++) if (pkg_keys[i][k] != aumid[k]) { same = 0; break; }
+        if (same) return pkg_icons[i];
+    }
+    u16 path[300];
+    const u16 *pre = (const u16 *)u"shell:AppsFolder\\";
+    int n = 0;
+    for (int i = 0; pre[i]; i++) path[n++] = pre[i];
+    for (int i = 0; aumid[i] && n < 298; i++) path[n++] = aumid[i];
+    path[n] = 0;
+    HICON ic = shell_item_icon(path, 32);
+    if (ic && pkg_icons_n < 64) {
+        for (int k = 0; k < 260; k++) pkg_keys[pkg_icons_n][k] = aumid[k];
+        pkg_icons[pkg_icons_n] = ic;
+        pkg_icons_n++;
+    }
+    return ic;
+}
 static HICON win_icon_for(HWND h, const u16 *exe) {
     usize r = 0;
     HICON ic = 0;
@@ -839,6 +1102,11 @@ static HICON win_icon_for(HWND h, const u16 *exe) {
     if (!ic) ic = (HICON)GetClassLongPtrW(h, -14);
     if (!ic && SendMessageTimeoutW(h, 0x007Fu, 2u, 0, 0x0002u | 0x0001u, 200u, &r) && r) ic = (HICON)r;
     if (!ic && SendMessageTimeoutW(h, 0x007Fu, 0u, 0, 0x0002u | 0x0001u, 200u, &r) && r) ic = (HICON)r;
+    if (!ic && exe && exe[0]) {
+        u16 aumid[256];
+        win_package_aumid(h, exe, aumid, 256);
+        if (aumid[0]) ic = package_icon(aumid);
+    }
     if (!ic && exe && exe[0]) {
         HICON big = 0;
         if (PrivateExtractIconsW(exe, 0, 32, 32, &big, NULL, 1, 0) > 0) ic = big;
@@ -1963,6 +2231,7 @@ static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
 static u32 WINAPI key_thread_proc(void *arg) {
     (void)arg;
     key_tid = GetCurrentThreadId();
+    SetThreadPriority(GetCurrentThread(), 15);
     key_hook = (HANDLE)(usize)SetWindowsHookExW(13, (void *)key_proc, (HMODULE)(usize)GetModuleHandleW(NULL), 0);
     if (!key_hook) { key_hook_on = 0; key_tid = 0; return 1; }
     key_hook_on = 1;

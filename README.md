@@ -46,15 +46,16 @@ Blood is pinned to `0.0.26`.
 - **Clicking an icon no longer freezes the PC.** Window enumeration, title reads, icons, launching and focus
   changes are asynchronous; cross-process messages use bounded `SendMessageTimeoutW`; the global keyboard hook
   runs on its own thread; the event queue is lock-protected. Clicking a bar icon returns to the UI thread at once.
-- **Glass, partial.** Bar windows use rounded DWM corners and a rounded window region, request the legacy accent
-  acrylic backdrop, draw the D2D gradient tint over it, and no longer draw the harsh island outlines. The reference's
-  `Windows.UI.Composition` host-backdrop live blur, soft shadow and gradient rim are not implemented yet, so the
-  Windows 11 blur is not guaranteed. When Windows transparency is off, the bar falls back to the solid palette.
+- **Liquid glass through Windows.UI.Composition.** The bar windows now host a real WinRT `Compositor` desktop
+  target: a `CreateHostBackdropBrush` sprite supplies the live desktop blur behind the D2D gradient tint and islands,
+  a rounded-rectangle gradient rim `ShapeVisual` runs along the top edge, and the window uses rounded DWM corners
+  plus a matching window region. When Windows transparency is off or composition is unavailable, the bar falls back
+  to a solid palette/GDI path. The reference's saturation effect and unclipped NineGrid shadow are follow-up items.
 - **Real app icons, never letters.** Running windows are keyed by app executable name so pinned apps merge with
   running windows, window icons are extracted on the worker with timeouts, and pins resolve through `SearchPathW`,
   known folders, `SHGetFileInfoW`, `IShellItemImageFactory` (including `shell:AppsFolder` Store apps) and `PrivateExtractIconsW`. The three default pins now find real icons.
 
-Release size at 0.5.0: **951296 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
+Release size at 0.5.0: **955392 bytes** (`dist/smooth.exe`, GUI subsystem, Windows x64, icon and version resources included).
 
 ## Install (Windows 11, one line)
 
