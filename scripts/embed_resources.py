@@ -11,11 +11,13 @@ replaces the resource directory with the contents of the compiled .res
 
 Usage:
     python scripts/embed_resources.py dist/smooth.exe native/smooth.res
-    python scripts/embed_resources.py dist/smooth.exe native/smooth.res --check
+    python scripts/embed_resources.py dist/smooth.exe --check [version]
 
 Pure Python 3, no third-party modules; runs on Windows, Linux and macOS.
 The merge is deterministic and idempotent: running it twice yields the same bytes.
 """
+import re
+from pathlib import Path
 import struct
 import sys
 
@@ -299,7 +301,17 @@ def version_strings(data):
     return out
 
 
-def check(exe_path, expect_version="0.4.1"):
+def package_version():
+    manifest = Path(__file__).resolve().parents[1] / "package.blood"
+    versions = re.findall(r'^    version:\s*"([^"]+)"', manifest.read_text(encoding="utf-8"), re.MULTILINE)
+    if len(versions) != 1:
+        raise SystemExit("expected exactly one package version in %s" % manifest)
+    return versions[0]
+
+
+def check(exe_path, expect_version=None):
+    if expect_version is None:
+        expect_version = package_version()
     pe = PE(open(exe_path, "rb").read())
     res = pe.resources()
     types = {}
@@ -349,7 +361,7 @@ def check(exe_path, expect_version="0.4.1"):
 
 def main(argv):
     if len(argv) >= 3 and argv[2] == "--check":
-        ver = argv[3] if len(argv) > 3 else "0.4.1"
+        ver = argv[3] if len(argv) > 3 else package_version()
         return 0 if check(argv[1], ver) else 1
     if len(argv) != 3:
         print(__doc__)
