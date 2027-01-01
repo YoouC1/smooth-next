@@ -31,3 +31,9 @@ to the current tree at the commit that introduced this file.
 - The surface resize call passes a single `SIZE` value, as required by the Windows SDK. Resizing also updates the gradient rim.
 - Direct2D clears the surface inside the drawing session and applies the offset returned by the composition surface.
 - Verified on Linux: Blood 0.0.26 check, lint, 89 tests, and Windows x64 build with embedded resources. A host test exercised the window-state switching code. Not verified on real Windows 11.
+
+## Saturation fix before 0.5.0
+
+- Loaded `RoGetActivationFactory` and `WindowsDeleteString` from `combase.dll`; both were previously declared but never loaded.
+- The saturation effect now uses a named `CompositionEffectSourceParameter`, and `SetSourceParameter` binds the host backdrop as an `ICompositionBrush`, matching the original Smooth implementation.
+- Verified on Linux with Blood 0.0.26: check, lint (0 findings), 89 tests, Windows x64 release build, and embedded 0.5.0 resources. The rendered saturation effect still needs verification on Windows 11.

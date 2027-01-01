@@ -227,6 +227,8 @@ static const GUID IID_IGraphicsEffectSource = {0x2d8f9ddc,0x4339,0x4eb9,{0x92,0x
 static const GUID IID_IGraphicsEffectD2D1Interop = {0x2fc57384,0xa068,0x44d7,{0xa3,0x31,0x30,0x98,0x2f,0xcf,0x71,0x77}};
 static const GUID IID_IPropertyValueStatics = {0x629bdbc8,0xd932,0x4ff4,{0x96,0xb9,0x8d,0x96,0xc5,0xc1,0xe8,0x58}};
 static const GUID CLSID_D2D1Saturation = {0x5cb2d9cf,0x327d,0x459f,{0xa0,0xce,0x40,0xc0,0xb2,0x08,0x6b,0xf7}};
+static const GUID IID_ICompositionEffectSourceParameterFactory = {0xb3d9f276,0xaba3,0x4724,{0xac,0xf3,0xd0,0x39,0x74,0x64,0xdb,0x1c}};
+static const GUID IID_ICompositionBrush = {0xab0d7608,0x30c0,0x40e9,{0xb5,0x68,0xb6,0x0a,0x6b,0xd1,0xfb,0x46}};
 static const GUID IID_ICompositor6 = {0x7a38b2bd,0xcec8,0x4eeb,{0x83,0x0f,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}};
 static const GUID IID_ICompositionEffectBrush = {0xbf7f795e,0x83cc,0x44bf,{0xa4,0x47,0x3e,0x3c,0x07,0x17,0x89,0xec}};
 
@@ -395,6 +397,8 @@ static int winrt_init(void) {
     pRoInitialize = (int (WINAPI *)(i32))GetProcAddress(cb, "RoInitialize");
     pWindowsCreateString = (i32 (WINAPI *)(const u16 *, u32, void **))GetProcAddress(cb, "WindowsCreateString");
     pRoActivateInstance = (i32 (WINAPI *)(void *, void **))GetProcAddress(cb, "RoActivateInstance");
+    pRoGetActivationFactory = (i32 (WINAPI *)(void *, const GUID *, void **))GetProcAddress(cb, "RoGetActivationFactory");
+    pWindowsDeleteString = (i32 (WINAPI *)(void *))GetProcAddress(cb, "WindowsDeleteString");
     pCreateDispatcherQueueController = (i32 (WINAPI *)(u32, void *, void **))GetProcAddress(cb, "CreateDispatcherQueueController");
     if (!pRoInitialize || !pWindowsCreateString || !pRoActivateInstance) return 0;
     pRoInitialize(0);
@@ -779,29 +783,43 @@ int sn_gfx_shadows_supported(void) {
 }
 
 static void *comp_make_saturation_brush(void *backdrop) {
-    if (!G.comp || !backdrop) return NULL;
-    void *src = NULL;
-    if (wqi(backdrop, &IID_IGraphicsEffectSource, &src) < 0 || !src) return NULL;
-    float amount = glass_dark ? 1.55f : 1.35f;
-    void *fx = effect_make_saturation(src, amount);
-    if (!fx) { REL(src); return NULL; }
-    void *factory = NULL;
-    i32 hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp)[11]))(G.comp, fx, &factory);
-    REL(fx);
-    if (hr < 0 || !factory) { REL(src); return NULL; }
-    void *brush = NULL;
+    if (!G.comp || !backdrop || !pRoGetActivationFactory) return NULL;
+    void *result = NULL, *cls = NULL, *param_factory = NULL, *param = NULL;
+    void *src = NULL, *fx = NULL, *factory = NULL, *brush = NULL, *fxb = NULL;
+    void *name = NULL, *comp_brush = NULL;
+    i32 hr;
+    cls = hstring((const u16 *)u"Windows.UI.Composition.CompositionEffectSourceParameter");
+    if (!cls) goto done;
+    hr = pRoGetActivationFactory(cls, &IID_ICompositionEffectSourceParameterFactory, &param_factory);
+    if (hr < 0 || !param_factory) goto done;
+    name = hstring((const u16 *)u"behind");
+    if (!name) goto done;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(param_factory)[6]))(param_factory, name, &param);
+    if (hr < 0 || !param) goto done;
+    hr = wqi(param, &IID_IGraphicsEffectSource, &src);
+    if (hr < 0 || !src) goto done;
+    hr = wqi(backdrop, &IID_ICompositionBrush, &comp_brush);
+    if (hr < 0 || !comp_brush) goto done;
+    fx = effect_make_saturation(src, glass_dark ? 1.55f : 1.35f);
+    if (!fx) goto done;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp)[11]))(G.comp, fx, &factory);
+    if (hr < 0 || !factory) goto done;
     hr = ((i32 (WINAPI *)(void *, void **))(V(factory)[6]))(factory, &brush);
-    REL(factory);
-    if (hr < 0 || !brush) { REL(src); return NULL; }
-    void *fxb = NULL;
-    if (wqi(brush, &IID_ICompositionEffectBrush, &fxb) < 0 || !fxb) { REL(brush); REL(src); return NULL; }
-    void *name = hstring((const u16 *)u"behind");
-    hr = ((i32 (WINAPI *)(void *, void *, void *))(V(fxb)[7]))(fxb, name, src);
-    if (pWindowsDeleteString && name) pWindowsDeleteString(name);
-    REL(fxb);
-    REL(src);
-    if (hr < 0) { REL(brush); return NULL; }
-    return brush;
+    if (hr < 0 || !brush) goto done;
+    hr = wqi(brush, &IID_ICompositionEffectBrush, &fxb);
+    if (hr < 0 || !fxb) goto done;
+    hr = ((i32 (WINAPI *)(void *, void *, void *))(V(fxb)[7]))(fxb, name, comp_brush);
+    if (hr < 0) goto done;
+    result = brush;
+    brush = NULL;
+done:
+    if (pWindowsDeleteString) {
+        if (cls) pWindowsDeleteString(cls);
+        if (name) pWindowsDeleteString(name);
+    }
+    REL(param_factory); REL(param); REL(src); REL(fx); REL(factory);
+    REL(brush); REL(fxb); REL(comp_brush);
+    return result;
 }
 
 static void *comp_make_clip(int x, int y, int w, int h, int radius) {
