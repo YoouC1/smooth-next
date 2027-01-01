@@ -44,6 +44,8 @@ extern DWORD WINAPI GetCurrentProcessId(void);
 extern HANDLE WINAPI OpenProcess(DWORD, BOOL, DWORD);
 extern DWORD WINAPI WaitForSingleObject(HANDLE, DWORD);
 extern BOOL WINAPI CloseHandle(HANDLE);
+extern void *WINAPI LocalAlloc(u32, usize);
+extern void *WINAPI LocalFree(void *);
 extern DWORD WINAPI GetLastError(void);
 extern HANDLE WINAPI CreateMutexW(void *, BOOL, LPCWSTR);
 extern i32 WINAPI MultiByteToWideChar(u32, DWORD, const char *, i32, u16 *, i32);
@@ -218,34 +220,92 @@ static const GUID IID_IAudioEndpointVolume = {0x5cdf2c82,0x841e,0x4546,{0x97,0x2
 static const GUID CLSID_ShellLink = {0x00021401,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
 static const GUID IID_IShellLinkW = {0x000214f9,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
 static const GUID IID_IPersistFile = {0x0000010b,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+static const GUID IID_IUnknown = {0x00000000,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+static const GUID IID_IInspectable = {0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}};
+static const GUID IID_IGraphicsEffect = {0xcb51c0ce,0x8fe6,0x4636,{0xb2,0x02,0x86,0x1f,0xaa,0x07,0xd8,0xf3}};
+static const GUID IID_IGraphicsEffectSource = {0x2d8f9ddc,0x4339,0x4eb9,{0x92,0x16,0xf9,0xde,0xb7,0x56,0x58,0xa2}};
+static const GUID IID_IGraphicsEffectD2D1Interop = {0x2fc57384,0xa068,0x44d7,{0xa3,0x31,0x30,0x98,0x2f,0xcf,0x71,0x77}};
+static const GUID IID_IPropertyValueStatics = {0x629bdbc8,0xd932,0x4ff4,{0x96,0xb9,0x8d,0x96,0xc5,0xc1,0xe8,0x58}};
+static const GUID CLSID_D2D1Saturation = {0x5cb2d9cf,0x327d,0x459f,{0xa0,0xce,0x40,0xc0,0xb2,0x08,0x6b,0xf7}};
+static const GUID IID_ICompositor6 = {0x7a38b2bd,0xcec8,0x4eeb,{0x83,0x0f,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}};
+static const GUID IID_ICompositionEffectBrush = {0xbf7f795e,0x83cc,0x44bf,{0xa4,0x47,0x3e,0x3c,0x07,0x17,0x89,0xec}};
+
 
 /* ---------------------------------------------------------------- events */
 typedef struct { u64 code, a, b, c; } Event;
 #define EVQ 128
-static Event evq[EVQ]; static u32 ev_head, ev_tail;
+/* UI/window events: the window procedure and the event loop both run on the UI
+ * thread, so this ring needs no lock at all. */
+static Event evq_ui[EVQ]; static u32 ev_ui_head, ev_ui_tail;
+/* Low-level keyboard hook: one producer (the dedicated hook thread) and one
+ * consumer (the UI thread). Head and tail are the only shared words and move
+ * with acquire/release atomics, so the hook callback never spins or waits. */
+static Event evq_hk[EVQ]; static volatile u32 ev_hk_head, ev_hk_tail;
 static u64 stat_wake = 0, stat_paint = 0;
-static volatile i32 ev_spin = 0;
-static void ev_lock(void) { while (__atomic_exchange_n(&ev_spin, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
-static void ev_unlock(void) { __atomic_store_n(&ev_spin, 0, __ATOMIC_RELEASE); }
 void sn_event_push(u64 code, u64 a, u64 b, u64 c) {
     stat_wake++;
-    ev_lock();
-    u32 next = (ev_head + 1) % EVQ;
-    if (next == ev_tail) { ev_unlock(); return; }
-    evq[ev_head].code = code; evq[ev_head].a = a; evq[ev_head].b = b; evq[ev_head].c = c;
-    ev_head = next;
-    ev_unlock();
+    u32 next = (ev_ui_head + 1) % EVQ;
+    if (next == ev_ui_tail) return;
+    evq_ui[ev_ui_head].code = code; evq_ui[ev_ui_head].a = a; evq_ui[ev_ui_head].b = b; evq_ui[ev_ui_head].c = c;
+    ev_ui_head = next;
+}
+static void sn_hook_push(u64 code, u64 a, u64 b, u64 c) {
+    stat_wake++;
+    u32 head = __atomic_load_n(&ev_hk_head, __ATOMIC_RELAXED);
+    u32 next = (head + 1) % EVQ;
+    u32 tail = __atomic_load_n(&ev_hk_tail, __ATOMIC_ACQUIRE);
+    if (next == tail) return;
+    evq_hk[head].code = code; evq_hk[head].a = a; evq_hk[head].b = b; evq_hk[head].c = c;
+    __atomic_store_n(&ev_hk_head, next, __ATOMIC_RELEASE);
 }
 static Event last_ev;
 int sn_event_pop(void) {
-    ev_lock();
-    if (ev_head == ev_tail) { ev_unlock(); return 0; }
-    last_ev = evq[ev_tail];
-    ev_tail = (ev_tail + 1) % EVQ;
-    ev_unlock();
+    if (ev_ui_head != ev_ui_tail) {
+        last_ev = evq_ui[ev_ui_tail];
+        ev_ui_tail = (ev_ui_tail + 1) % EVQ;
+        return 1;
+    }
+    u32 tail = __atomic_load_n(&ev_hk_tail, __ATOMIC_RELAXED);
+    u32 head = __atomic_load_n(&ev_hk_head, __ATOMIC_ACQUIRE);
+    if (tail == head) return 0;
+    last_ev = evq_hk[tail];
+    __atomic_store_n(&ev_hk_tail, (tail + 1) % EVQ, __ATOMIC_RELEASE);
     return 1;
 }
 u64 sn_event_code(void) { return last_ev.code; }
+/* ---------------------------------------------------------------- scene shapes / hit test */
+typedef struct {
+    HWND hwnd;
+    int radius, pad;
+    int bar_x, bar_y, bar_w, bar_h;
+    int fly_y, fly_h;
+} SceneShape;
+static SceneShape scene_shapes[32];
+static SceneShape *scene_shape_for(HWND hwnd, int create) {
+    for (int i = 0; i < 32; i++) {
+        if (scene_shapes[i].hwnd == hwnd) return &scene_shapes[i];
+    }
+    if (!create) return NULL;
+    for (int i = 0; i < 32; i++) {
+        if (!scene_shapes[i].hwnd) {
+            memset(&scene_shapes[i], 0, sizeof(scene_shapes[i]));
+            scene_shapes[i].hwnd = hwnd;
+            return &scene_shapes[i];
+        }
+    }
+    return NULL;
+}
+int sn_scene_hit(HWND hwnd, i64 lp) {
+    SceneShape *sh = scene_shape_for(hwnd, 0);
+    if (!sh) return 1;
+    POINT pt; pt.x = (i32)(int16_t)(lp & 0xFFFF); pt.y = (i32)(int16_t)((lp >> 16) & 0xFFFF);
+    ScreenToClient(hwnd, &pt);
+    i32 x = pt.x; i32 y = pt.y;
+    if (sh->bar_w > 0 && x >= sh->bar_x && x < sh->bar_x + sh->bar_w && y >= sh->bar_y && y < sh->bar_y + sh->bar_h) return 1;
+    if (sh->fly_h > 0 && x >= sh->bar_x && x < sh->bar_x + sh->bar_w && y >= sh->fly_y && y < sh->fly_y + sh->fly_h) return 1;
+    return 0;
+}
+
 u64 sn_event_a(void) { return last_ev.a; }
 u64 sn_event_b(void) { return last_ev.b; }
 
@@ -324,6 +384,8 @@ static int rt_ready = 0;
 static int (WINAPI *pRoInitialize)(i32) = NULL;
 static i32 (WINAPI *pWindowsCreateString)(const u16 *, u32, void **) = NULL;
 static i32 (WINAPI *pRoActivateInstance)(void *, void **) = NULL;
+static i32 (WINAPI *pRoGetActivationFactory)(void *, const GUID *, void **) = NULL;
+static i32 (WINAPI *pWindowsDeleteString)(void *) = NULL;
 static i32 (WINAPI *pCreateDispatcherQueueController)(u32, void *, void **) = NULL;
 
 static int winrt_init(void) {
@@ -358,14 +420,174 @@ static void *hstring(const u16 *s) {
     return h;
 }
 
+/* ---------------------------------------------------------------- saturation effect */
+/* A minimal WinRT graphics effect exposing Direct2D's built-in saturation effect.
+ * The Compositor only needs the effect id, one float property and one source. */
+typedef struct SnEffect {
+    void *vt_insp;
+    volatile i32 refs;
+    float amount;
+    void *source;      /* IGraphicsEffectSource */
+    void *vt_interop;  /* IGraphicsEffectD2D1Interop subobject */
+} SnEffect;
+
+static int guid_eq(const GUID *a, const GUID *b) {
+    if (a->Data1 != b->Data1 || a->Data2 != b->Data2 || a->Data3 != b->Data3) return 0;
+    for (int i = 0; i < 8; i++) if (a->Data4[i] != b->Data4[i]) return 0;
+    return 1;
+}
+static SnEffect *effect_owner(void *self, int from_interop) {
+    if (!self) return NULL;
+    if (!from_interop) return (SnEffect *)self;
+    return (SnEffect *)((u8 *)self - offsetof(SnEffect, vt_interop));
+}
+static i32 effect_qi_common(SnEffect *e, int from_interop, const GUID *iid, void **out) {
+    if (!out) return (i32)0x80004003;
+    *out = NULL;
+    if (!e || !iid) return (i32)0x80070057;
+    if (guid_eq(iid, &IID_IUnknown) || guid_eq(iid, &IID_IInspectable) ||
+        guid_eq(iid, &IID_IGraphicsEffect) || guid_eq(iid, &IID_IGraphicsEffectSource)) {
+        *out = (void *)e;
+        __atomic_add_fetch(&e->refs, 1, __ATOMIC_RELAXED);
+        return 0;
+    }
+    if (guid_eq(iid, &IID_IGraphicsEffectD2D1Interop)) {
+        *out = (void *)&e->vt_interop;
+        __atomic_add_fetch(&e->refs, 1, __ATOMIC_RELAXED);
+        return 0;
+    }
+    (void)from_interop;
+    return (i32)0x80004002;
+}
+static u32 effect_addref_common(SnEffect *e) {
+    if (!e) return 0;
+    return (u32)__atomic_add_fetch(&e->refs, 1, __ATOMIC_RELAXED);
+}
+static u32 effect_release_common(SnEffect *e) {
+    if (!e) return 0;
+    i32 n = __atomic_sub_fetch(&e->refs, 1, __ATOMIC_ACQ_REL);
+    if (n <= 0) {
+        REL(e->source);
+        LocalFree(e);
+        return 0;
+    }
+    return (u32)n;
+}
+static i32 WINAPI effect_qi_insp(void *self, const GUID *iid, void **out) {
+    return effect_qi_common(effect_owner(self, 0), 0, iid, out);
+}
+static u32 WINAPI effect_addref_insp(void *self) { return effect_addref_common(effect_owner(self, 0)); }
+static u32 WINAPI effect_release_insp(void *self) { return effect_release_common(effect_owner(self, 0)); }
+static i32 WINAPI effect_qi_interop(void *self, const GUID *iid, void **out) {
+    return effect_qi_common(effect_owner(self, 1), 1, iid, out);
+}
+static u32 WINAPI effect_addref_interop(void *self) { return effect_addref_common(effect_owner(self, 1)); }
+static u32 WINAPI effect_release_interop(void *self) { return effect_release_common(effect_owner(self, 1)); }
+static i32 WINAPI effect_get_iids(void *self, u32 *count, GUID **iids) {
+    (void)self;
+    if (count) *count = 0;
+    if (iids) *iids = NULL;
+    return 0;
+}
+static i32 WINAPI effect_get_runtime_name(void *self, void **name) {
+    (void)self;
+    if (name) *name = NULL;
+    return 0;
+}
+static i32 WINAPI effect_get_trust(void *self, i32 *level) {
+    (void)self;
+    if (level) *level = 0;
+    return 0;
+}
+static i32 WINAPI effect_get_name(void *self, void **name) {
+    (void)self;
+    if (!name) return (i32)0x80004003;
+    *name = NULL;
+    if (pWindowsCreateString) pWindowsCreateString((const u16 *)u"", 0, name);
+    return 0;
+}
+static i32 WINAPI effect_put_name(void *self, void *name) { (void)self; (void)name; return 0; }
+static i32 WINAPI effect_get_id(void *self, GUID *id) {
+    (void)self;
+    if (!id) return (i32)0x80004003;
+    *id = CLSID_D2D1Saturation;
+    return 0;
+}
+static i32 WINAPI effect_get_mapping(void *self, const u16 *name, u32 *index, i32 *mapping) {
+    (void)self; (void)name; (void)index; (void)mapping;
+    return (i32)0x80070057;
+}
+static i32 WINAPI effect_property_count(void *self, u32 *count) {
+    (void)self;
+    if (!count) return (i32)0x80004003;
+    *count = 1;
+    return 0;
+}
+static i32 WINAPI effect_get_property(void *self, u32 index, void **value) {
+    SnEffect *e = effect_owner(self, 1);
+    if (!value) return (i32)0x80004003;
+    *value = NULL;
+    if (index != 0) return (i32)0x80070057;
+    static void *pv_statics = NULL;
+    if (!pv_statics && pRoGetActivationFactory) {
+        void *hs = hstring((const u16 *)u"Windows.Foundation.PropertyValue");
+        if (hs) {
+            pRoGetActivationFactory(hs, &IID_IPropertyValueStatics, &pv_statics);
+            if (pWindowsDeleteString) pWindowsDeleteString(hs);
+        }
+    }
+    if (!pv_statics) return (i32)0x80004005;
+    i32 hr = ((i32 (WINAPI *)(void *, float, void **))(V(pv_statics)[14]))(pv_statics, e->amount, value);
+    return hr < 0 ? hr : 0;
+}
+static i32 WINAPI effect_get_source(void *self, u32 index, void **source) {
+    SnEffect *e = effect_owner(self, 1);
+    if (!source) return (i32)0x80004003;
+    *source = NULL;
+    if (index != 0 || !e->source) return (i32)0x80070057;
+    ((u32 (WINAPI *)(void *))(V(e->source)[1]))(e->source);
+    *source = e->source;
+    return 0;
+}
+static i32 WINAPI effect_source_count(void *self, u32 *count) {
+    (void)self;
+    if (!count) return (i32)0x80004003;
+    *count = 1;
+    return 0;
+}
+static const void *effect_insp_vt[8] = {
+    (void *)effect_qi_insp, (void *)effect_addref_insp, (void *)effect_release_insp,
+    (void *)effect_get_iids, (void *)effect_get_runtime_name, (void *)effect_get_trust,
+    (void *)effect_get_name, (void *)effect_put_name
+};
+static const void *effect_interop_vt[9] = {
+    (void *)effect_qi_interop, (void *)effect_addref_interop, (void *)effect_release_interop,
+    (void *)effect_get_id, (void *)effect_get_mapping, (void *)effect_property_count,
+    (void *)effect_get_property, (void *)effect_get_source, (void *)effect_source_count
+};
+static void *effect_make_saturation(void *source, float amount) {
+    SnEffect *e = (SnEffect *)LocalAlloc(0x40u, sizeof(SnEffect));
+    if (!e) return NULL;
+    e->vt_insp = (void *)effect_insp_vt;
+    e->refs = 1;
+    e->amount = amount;
+    e->source = NULL;
+    e->vt_interop = (void *)effect_interop_vt;
+    if (source) {
+        e->source = source;
+        ((u32 (WINAPI *)(void *))(V(source)[1]))(source);
+    }
+    return (void *)e;
+}
+
 /* ---------------------------------------------------------------- graphics state */
 static struct {
     int ready, bound, failed;
     HWND hwnd;
     int w, h;
     void *d3d, *dxgi, *d2d_factory, *d2d_device, *ctx, *dcomp, *target, *visual, *swapchain, *bitmap, *dwrite;
-    void *comp, *comp2, *comp3, *comp4, *comp5, *comp_interop, *comp_desktop, *comp_gfx, *comp_root, *comp_target;
-    void *comp_surface, *comp_surface_interop, *comp_brush, *comp_visual, *comp_backdrop, *comp_host_brush, *comp_children, *comp_rim;
+    void *comp, *comp2, *comp3, *comp4, *comp5, *comp6, *comp_interop, *comp_desktop, *comp_gfx, *comp_root, *comp_target;
+    void *comp_surface, *comp_surface_interop, *comp_brush, *comp_visual, *comp_backdrop, *comp_backdrop2, *comp_host_brush, *comp_children, *comp_rim;
     int rim_dark;
     struct { HICON icon; void *bitmap; } icons[48];
     int icons_n;
@@ -394,6 +616,7 @@ static void gfx_teardown_target(void) {
     REL(G.bitmap);
     REL(G.comp_children);
     REL(G.comp_rim);
+    REL(G.comp_backdrop2);
     REL(G.comp_backdrop);
     REL(G.comp_host_brush);
     REL(G.comp_brush);
@@ -411,7 +634,7 @@ static void gfx_teardown_target(void) {
     X(int, bound) X(HWND, hwnd) X(int, w) X(int, h) X(int, rim_dark) \
     X(void *, bitmap) X(void *, comp_root) X(void *, comp_target) \
     X(void *, comp_surface) X(void *, comp_surface_interop) X(void *, comp_brush) \
-    X(void *, comp_visual) X(void *, comp_backdrop) X(void *, comp_host_brush) \
+    X(void *, comp_visual) X(void *, comp_backdrop) X(void *, comp_backdrop2) X(void *, comp_host_brush) \
     X(void *, comp_children) X(void *, comp_rim) X(int, icons_n)
 
 typedef struct {
@@ -480,7 +703,7 @@ void sn_gfx_stop(void) {
     for (int i = 0; i < GFX_MAX_PARKED; i++) {
         if (gfx_parked[i].bound) gfx_drop_parked(&gfx_parked[i]);
     }
-    REL(G.comp4); REL(G.comp5); REL(G.comp3); REL(G.comp2); REL(G.comp_gfx); REL(G.comp_desktop); REL(G.comp_interop); REL(G.comp);
+    REL(G.comp6); REL(G.comp4); REL(G.comp5); REL(G.comp3); REL(G.comp2); REL(G.comp_gfx); REL(G.comp_desktop); REL(G.comp_interop); REL(G.comp);
     REL(G.dcomp); REL(G.ctx); REL(G.d2d_device); REL(G.d2d_factory); REL(G.dxgi); REL(G.d3d); REL(G.dwrite);
     G.ready = 0; G.failed = 0; G.w = G.h = 0;
 }
@@ -530,6 +753,7 @@ int sn_gfx_start(void) {
     wqi(G.comp, &IID_ICompositor3, &G.comp3);
     wqi(G.comp, &IID_ICompositor4, &G.comp4);
     wqi(G.comp, &IID_ICompositor5, &G.comp5);
+    wqi(G.comp, &IID_ICompositor6, &G.comp6);
     wqi(G.comp, &IID_ICompositorInterop, &G.comp_interop);
     wqi(G.comp, &IID_ICompositorDesktopInterop, &G.comp_desktop);
     if (!G.comp3 || !G.comp_desktop || !G.comp_interop) { sn_gfx_stop(); G.failed = 1; return 0; }
@@ -550,7 +774,92 @@ static int comp_make_surface(int w, int h) {
 }
 
 
-static void comp_add_rim(int w, int h) {
+int sn_gfx_shadows_supported(void) {
+    return (G.comp6 && G.comp5) ? 1 : 0;
+}
+
+static void *comp_make_saturation_brush(void *backdrop) {
+    if (!G.comp || !backdrop) return NULL;
+    void *src = NULL;
+    if (wqi(backdrop, &IID_IGraphicsEffectSource, &src) < 0 || !src) return NULL;
+    float amount = glass_dark ? 1.55f : 1.35f;
+    void *fx = effect_make_saturation(src, amount);
+    if (!fx) { REL(src); return NULL; }
+    void *factory = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp)[11]))(G.comp, fx, &factory);
+    REL(fx);
+    if (hr < 0 || !factory) { REL(src); return NULL; }
+    void *brush = NULL;
+    hr = ((i32 (WINAPI *)(void *, void **))(V(factory)[6]))(factory, &brush);
+    REL(factory);
+    if (hr < 0 || !brush) { REL(src); return NULL; }
+    void *fxb = NULL;
+    if (wqi(brush, &IID_ICompositionEffectBrush, &fxb) < 0 || !fxb) { REL(brush); REL(src); return NULL; }
+    void *name = hstring((const u16 *)u"behind");
+    hr = ((i32 (WINAPI *)(void *, void *, void *))(V(fxb)[7]))(fxb, name, src);
+    if (pWindowsDeleteString && name) pWindowsDeleteString(name);
+    REL(fxb);
+    REL(src);
+    if (hr < 0) { REL(brush); return NULL; }
+    return brush;
+}
+
+static void *comp_make_clip(int x, int y, int w, int h, int radius) {
+    if (!G.comp5 || !G.comp6) return NULL;
+    void *geom = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[20]))(G.comp5, &geom);
+    if (hr < 0 || !geom) return NULL;
+    Vec2 off = { (float)x, (float)y }, sz = { (float)w, (float)h }, cr = { (float)radius, (float)radius };
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[9]))(geom, off);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[11]))(geom, sz);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[7]))(geom, cr);
+    void *clip = NULL;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp6)[7]))(G.comp6, geom, &clip);
+    REL(geom);
+    if (hr < 0 || !clip) { REL(clip); return NULL; }
+    return clip;
+}
+
+static void *comp_make_backdrop_visual(void *brush, int full_w, int full_h, int x, int y, int sw, int sh, int radius) {
+    void *bv = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[22]))(G.comp, &bv);
+    if (hr < 0 || !bv) return NULL;
+    ((i32 (WINAPI *)(void *, void *))(V(bv)[7]))(bv, brush);
+    void *vv = NULL;
+    if (wqi(bv, &IID_IVisual, &vv) >= 0 && vv) {
+        Vec2 vsz = { (float)full_w, (float)full_h };
+        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+        void *clip = comp_make_clip(x, y, sw, sh, radius);
+        if (clip) {
+            ((i32 (WINAPI *)(void *, void *))(V(vv)[15]))(vv, clip);
+            REL(clip);
+        }
+        ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+        REL(vv);
+    }
+    return bv;
+}
+
+static void comp_add_rim_shape(void *shapes, void *grad, int x, int y, int w, int h, int radius) {
+    if (!shapes || !G.comp5) return;
+    void *geom = NULL;
+    i32 hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[20]))(G.comp5, &geom);
+    if (hr < 0 || !geom) return;
+    Vec2 gs = { (float)w, (float)h }, go = { (float)x, (float)y }, cr = { (float)radius, (float)radius };
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[9]))(geom, go);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[11]))(geom, gs);
+    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[7]))(geom, cr);
+    void *shape = NULL;
+    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp5)[23]))(G.comp5, geom, &shape);
+    if (hr >= 0 && shape) {
+        ((i32 (WINAPI *)(void *, void *))(V(shape)[13]))(shape, grad);
+        ((i32 (WINAPI *)(void *, float))(V(shape)[28]))(shape, 1.0f);
+        ((i32 (WINAPI *)(void *, void *))(V(shapes)[13]))(shapes, shape);
+    }
+    REL(shape); REL(geom);
+}
+
+static void comp_add_rim(int w, int h, const SceneShape *sh) {
     G.rim_dark = glass_dark;
     if (!G.comp4 || !G.comp5) return;
     void *grad = NULL;
@@ -576,19 +885,6 @@ static void comp_add_rim(int w, int h) {
         ((i32 (WINAPI *)(void *, Vec2))(V(lb)[9]))(lb, p0);
         ((i32 (WINAPI *)(void *, Vec2))(V(lb)[7]))(lb, p1);
     }
-    void *geom = NULL;
-    hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[20]))(G.comp5, &geom);
-    if (hr < 0 || !geom) { REL(gb); REL(lb); REL(grad); return; }
-    Vec2 gs = { (float)w, (float)h }, go = { 0.0f, 0.0f }, cr = { 18.0f, 18.0f };
-    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[9]))(geom, go);
-    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[11]))(geom, gs);
-    ((i32 (WINAPI *)(void *, Vec2))(V(geom)[7]))(geom, cr);
-    void *shape = NULL;
-    hr = ((i32 (WINAPI *)(void *, void *, void **))(V(G.comp5)[23]))(G.comp5, geom, &shape);
-    if (hr >= 0 && shape) {
-        ((i32 (WINAPI *)(void *, void *))(V(shape)[13]))(shape, grad);
-        ((i32 (WINAPI *)(void *, float))(V(shape)[28]))(shape, 1.0f);
-    }
     void *sv = NULL;
     hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp5)[21]))(G.comp5, &sv);
     if (hr >= 0 && sv) {
@@ -596,7 +892,12 @@ static void comp_add_rim(int w, int h) {
         if (wqi(sv, &IID_IShapeVisual, &ivs) >= 0 && ivs) {
             void *vec = NULL;
             ((i32 (WINAPI *)(void *, void **))(V(ivs)[6]))(ivs, &vec);
-            if (vec && shape) ((i32 (WINAPI *)(void *, void *))(V(vec)[13]))(vec, shape);
+            if (sh && sh->bar_w > 0) {
+                comp_add_rim_shape(vec, grad, sh->bar_x, sh->bar_y, sh->bar_w, sh->bar_h, sh->radius);
+                if (sh->fly_h > 0) comp_add_rim_shape(vec, grad, sh->bar_x, sh->fly_y, sh->bar_w, sh->fly_h, sh->radius);
+            } else {
+                comp_add_rim_shape(vec, grad, 0, 0, w, h, 18);
+            }
             REL(vec); REL(ivs);
         }
         void *vv = NULL;
@@ -614,7 +915,7 @@ static void comp_add_rim(int w, int h) {
             }
         }
     }
-    REL(sv); REL(shape); REL(geom); REL(gb); REL(lb); REL(grad);
+    REL(sv); REL(gb); REL(lb); REL(grad);
 }
 
 static int comp_attach_target(HWND hwnd, int w, int h) {
@@ -636,7 +937,12 @@ static int comp_attach_target(HWND hwnd, int w, int h) {
         ((i32 (WINAPI *)(void *, void **))(V(contain)[6]))(contain, &G.comp_children);
         REL(contain);
     }
-    // host backdrop sprite
+    SceneShape fallback;
+    memset(&fallback, 0, sizeof(fallback));
+    fallback.radius = 18; fallback.bar_w = w; fallback.bar_h = h;
+    SceneShape *sh = scene_shape_for(hwnd, 0);
+    if (!sh) sh = &fallback;
+    // host backdrop brush (saturation raised over the DWM host backdrop)
     void *hb = NULL;
     hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp3)[6]))(G.comp3, &hb);
     if (hr < 0 || !hb) {
@@ -644,17 +950,27 @@ static int comp_attach_target(HWND hwnd, int w, int h) {
         ((i32 (WINAPI *)(void *, WfColor, void **))(V(G.comp)[8]))(G.comp, fc, &hb);
     }
     if (hb) {
+        void *paint_brush = comp_make_saturation_brush(hb);
+        if (paint_brush) { REL(hb); hb = paint_brush; }
         G.comp_host_brush = hb;
-        void *bv = NULL;
-        hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[22]))(G.comp, &bv);
-        if (hr >= 0 && bv) {
-            G.comp_backdrop = bv;
-            ((i32 (WINAPI *)(void *, void *))(V(bv)[7]))(bv, hb);
-            void *vv = NULL;
-            if (wqi(bv, &IID_IVisual, &vv) >= 0 && vv) {
-                Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
-                ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
-                ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+        if (G.comp6 && sh->bar_w > 0) {
+            G.comp_backdrop = comp_make_backdrop_visual(hb, w, h, sh->bar_x, sh->bar_y, sh->bar_w, sh->bar_h, sh->radius);
+            if (sh->fly_h > 0) {
+                G.comp_backdrop2 = comp_make_backdrop_visual(hb, w, h, sh->bar_x, sh->fly_y, sh->bar_w, sh->fly_h, sh->radius);
+            }
+        } else {
+            void *bv = NULL;
+            hr = ((i32 (WINAPI *)(void *, void **))(V(G.comp)[22]))(G.comp, &bv);
+            if (hr >= 0 && bv) {
+                G.comp_backdrop = bv;
+                ((i32 (WINAPI *)(void *, void *))(V(bv)[7]))(bv, hb);
+                void *vv = NULL;
+                if (wqi(bv, &IID_IVisual, &vv) >= 0 && vv) {
+                    Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
+                    ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
+                    ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+                    REL(vv);
+                }
             }
         }
     }
@@ -673,13 +989,15 @@ static int comp_attach_target(HWND hwnd, int w, int h) {
         Vec2 vsz; vsz.x = (float)w; vsz.y = (float)h;
         ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
         ((u32 (WINAPI *)(void *))(V(vv)[2]))(vv);
+        REL(vv);
     }
-    // root children: backdrop bottom, content top
+    // root children: clipped backdrops bottom, unclipped content above
     if (G.comp_children) {
         if (G.comp_backdrop) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[8]))(G.comp_children, G.comp_backdrop);
+        if (G.comp_backdrop2) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[8]))(G.comp_children, G.comp_backdrop2);
         if (G.comp_visual) ((i32 (WINAPI *)(void *, void *))(V(G.comp_children)[9]))(G.comp_children, G.comp_visual);
     }
-    comp_add_rim(w, h);
+    comp_add_rim(w, h, sh);
     ((i32 (WINAPI *)(void *, void *))(V(ct)[7]))(ct, root); /* ICompositionTarget::put_Root */
     REL(ct);
     G.hwnd = hwnd; G.w = w; G.h = h; G.bound = 1;
@@ -690,7 +1008,7 @@ static void gfx_refresh_rim(int w, int h) {
         ((i32 (WINAPI *)(void *, void *))V(G.comp_children)[11])(G.comp_children, G.comp_rim);
         REL(G.comp_rim);
     }
-    if (!G.comp_rim) comp_add_rim(w, h);
+    if (!G.comp_rim) comp_add_rim(w, h, scene_shape_for(G.hwnd, 0));
 }
 
 int sn_gfx_attach(HWND hwnd, int w, int h) {
@@ -699,29 +1017,9 @@ int sn_gfx_attach(HWND hwnd, int w, int h) {
     if (h < 1) h = 1;
     gfx_select_window(hwnd);
     if (G.bound && G.hwnd == hwnd) {
-        if (w != G.w || h != G.h) {
-            if (G.comp_surface_interop) {
-                typedef struct { i32 cx, cy; } SurfaceSize;
-                SurfaceSize size = { w, h };
-                i32 hr = ((i32 (WINAPI *)(void *, SurfaceSize))(V(G.comp_surface_interop)[5]))(G.comp_surface_interop, size);
-                if (hr < 0) { gfx_teardown_target(); return 0; }
-                G.w = w; G.h = h;
-                void *visuals[2] = { G.comp_visual, G.comp_backdrop };
-                for (int i = 0; i < 2; i++) {
-                    void *vv = NULL;
-                    if (visuals[i] && wqi(visuals[i], &IID_IVisual, &vv) >= 0 && vv) {
-                        Vec2 vsz = { (float)w, (float)h };
-                        ((i32 (WINAPI *)(void *, Vec2))(V(vv)[36]))(vv, vsz);
-                        REL(vv);
-                    }
-                }
-                gfx_refresh_rim(w, h);
-            } else {
-                gfx_teardown_target();
-                return comp_attach_target(hwnd, w, h);
-            }
+        if (w != G.w || h != G.h || G.rim_dark != glass_dark) {
+            return comp_attach_target(hwnd, w, h);
         }
-        if (G.rim_dark != glass_dark) gfx_refresh_rim(w, h);
         return 1;
     }
     return comp_attach_target(hwnd, w, h);
@@ -890,7 +1188,7 @@ int sn_gfx_present(HWND hwnd, const u8 *dl, u64 len) {
     stat_paint++;
     if (!G.ready) return 0;
     gfx_select_window(hwnd);
-    if (G.rim_dark != glass_dark || !G.bound || G.hwnd != hwnd) {
+    {
         RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
         if (!sn_gfx_attach(hwnd, rc.right - rc.left, rc.bottom - rc.top)) return 0;
     }
@@ -939,17 +1237,27 @@ int sn_round_region(HWND hwnd, int radius) {
     return 1;
 }
 extern i32 WINAPI CombineRgn(HRGN, HRGN, HRGN, i32);
-int sn_scene_region(HWND hwnd, int radius, int bar_y, int bar_h, int fly_y, int fly_h) {
-    if (fly_h <= 0) return sn_round_region(hwnd, radius);
+int sn_scene_region(HWND hwnd, int radius, int pad, int bar_y, int bar_h, int fly_y, int fly_h) {
     RECT rc; if (!GetClientRect(hwnd, &rc)) return 0;
-    HRGN bar = CreateRoundRectRgn(0, bar_y, rc.right + 1, bar_y + bar_h + 1, radius * 2, radius * 2);
-    HRGN fly = CreateRoundRectRgn(0, fly_y, rc.right + 1, fly_y + fly_h + 1, radius * 2, radius * 2);
-    if (!bar || !fly) {
-        if (bar) DeleteObject(bar);
-        if (fly) DeleteObject(fly);
-        return 0;
+    if (pad < 0) pad = 0;
+    int bar_x = pad;
+    int bar_w = rc.right - 2 * pad;
+    if (bar_w < 1) bar_w = 1;
+    SceneShape *sh = scene_shape_for(hwnd, 1);
+    if (sh) {
+        sh->radius = radius; sh->pad = pad;
+        sh->bar_x = bar_x; sh->bar_y = bar_y; sh->bar_w = bar_w; sh->bar_h = bar_h;
+        sh->fly_y = fly_y; sh->fly_h = fly_h;
     }
-    /* Keep the gap between the bar and its flyout outside the backdrop. */
+    int grow = (radius + pad) * 2;
+    HRGN bar = CreateRoundRectRgn(bar_x - pad, bar_y - pad, bar_x + bar_w + pad + 1, bar_y + bar_h + pad + 1, grow, grow);
+    if (!bar) return 0;
+    if (fly_h <= 0) {
+        if (!SetWindowRgn(hwnd, bar, 1)) { DeleteObject(bar); return 0; }
+        return 1;
+    }
+    HRGN fly = CreateRoundRectRgn(bar_x - pad, fly_y - pad, bar_x + bar_w + pad + 1, fly_y + fly_h + pad + 1, grow, grow);
+    if (!fly) { DeleteObject(bar); return 0; }
     i32 combined = CombineRgn(bar, bar, fly, 2 /* RGN_OR */);
     DeleteObject(fly);
     if (!combined) { DeleteObject(bar); return 0; }
@@ -2334,15 +2642,15 @@ static i32 WINAPI key_proc(int code, u64 wparam, i64 lparam) {
         int alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
         int shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
         if (vk == 0x5B || vk == 0x5C) {
-            if (down && !(k->flags & 0x80)) sn_event_push(0x9101, 0, 0, 0);
+            if (down && !(k->flags & 0x80)) sn_hook_push(0x9101, 0, 0, 0);
             return CallNextHookEx(key_hook, code, wparam, lparam);
         }
         if (vk == 0x09 && alt) {
-            if (down) { sn_event_push(0x9102, shift ? 1 : 0, 0, 0); tab_swallow = 1; return 1; }
-            if (up && tab_swallow) { tab_swallow = 0; sn_event_push(0x9102, 2, 0, 0); return 1; }
+            if (down) { sn_hook_push(0x9102, shift ? 1 : 0, 0, 0); tab_swallow = 1; return 1; }
+            if (up && tab_swallow) { tab_swallow = 0; sn_hook_push(0x9102, 2, 0, 0); return 1; }
         }
-        if (vk == 0x56 && win && down) { sn_event_push(0x9103, 0, 0, 0); return 1; }
-        if (vk == 0x53 && win && shift && down) { sn_event_push(0x9104, 0, 0, 0); return 1; }
+        if (vk == 0x56 && win && down) { sn_hook_push(0x9103, 0, 0, 0); return 1; }
+        if (vk == 0x53 && win && shift && down) { sn_hook_push(0x9104, 0, 0, 0); return 1; }
     }
     return CallNextHookEx(key_hook, code, wparam, lparam);
 }

@@ -68,13 +68,15 @@ extern service SmoothC {
     fn event_a() -> u64 = "sn_event_a";
     fn event_b() -> u64 = "sn_event_b";
     fn gfx_start() -> i32 = "sn_gfx_start";
+    fn gfx_shadows_supported() -> i32 = "sn_gfx_shadows_supported";
     fn gfx_stop() = "sn_gfx_stop";
     fn gfx_present(hwnd: u64, dl: [u8]) -> i32 = "sn_gfx_present";
     fn gfx_detach(hwnd: u64) = "sn_gfx_detach";
     fn gdi_present(hwnd: u64, dl: [u8]) = "sn_gdi_present";
     fn win_glass(hwnd: u64, dark: i32, transparent: i32) = "sn_win_glass";
     fn round_region(hwnd: u64, radius: i32) = "sn_round_region";
-    fn scene_region(hwnd: u64, radius: i32, bar_y: i32, bar_h: i32, fly_y: i32, fly_h: i32) -> i32 = "sn_scene_region";
+    fn scene_region(hwnd: u64, radius: i32, pad: i32, bar_y: i32, bar_h: i32, fly_y: i32, fly_h: i32) -> i32 = "sn_scene_region";
+    fn scene_hit(hwnd: u64, lp: i64) -> i32 = "sn_scene_hit";
     fn set_window_dark(hwnd: u64, dark: i32) = "sn_set_window_dark";
     fn windows_refresh() -> i32 = "sn_windows_refresh";
     fn windows_request(hwnd: u64) = "sn_windows_request";
@@ -393,6 +395,10 @@ pub fn restore_record_path() -> str needs { std.sys.Env } {
 @c_fn("smooth_next_wndproc")
 fn wndproc(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 {
     provide { smooth_next.User32, smooth_next.SmoothC } {
+        if msg == 0x0084u32 {
+            if SmoothC.scene_hit(hwnd, lp) == 0i32 { return -1i64 }
+            return 1i64
+        }
         if msg == WM_PAINT {
             let _ = User32.validate_rect(hwnd, 0u64)
             SmoothC.event_push(WM_PAINT.to_u64(), 0u64, 0u64, 0u64)
@@ -763,10 +769,16 @@ struct SceneGeom {
     win_h: i32,
     bar_oy: i32,
     fly_y: i32,
-    fly_h: i32
+    fly_h: i32,
+    pad: i32
 }
 
-fn scene_geom(edge: Edge, dpi: u32, mon: Rect, apps_n: u64, has_power: bool, flyout: u32, fh: i32) -> SceneGeom {
+/// Extra transparent room around the bar and flyout for the unclipped soft shadow.
+pub fn shadow_pad(dpi: u32, enabled: i32) -> i32 {
+    if enabled != 0i32 { scale_dpi(18, dpi) } else { 0i32 }
+}
+
+fn scene_geom(edge: Edge, dpi: u32, mon: Rect, apps_n: u64, has_power: bool, flyout: u32, fh: i32, shadow: i32) -> SceneGeom {
     let cap = bar_rect(mon.w, mon.h, dpi, edge)
     let bw0 = bar_content_width(dpi, apps_n, has_power)
     let bw = if bw0 > cap.w * 3 { cap.w * 3 } else { bw0 }
@@ -775,14 +787,17 @@ fn scene_geom(edge: Edge, dpi: u32, mon: Rect, apps_n: u64, has_power: bool, fly
     let bar = centered_bar_rect(mon, bw, bh, m, edge)
     let gap = scale_dpi(8, dpi)
     let fly_h = if flyout != 0u32 { fh } else { 0i32 }
+    let pad = shadow_pad(dpi, shadow)
     let total_h = bh + (if fly_h > 0i32 { gap } else { 0i32 }) + fly_h
-    let bar_oy = if fly_h > 0i32 { if edge is .Top { 0i32 } else { fly_h + gap } } else { 0i32 }
+    let top_y = if edge is .Top { bar.y } else { bar.y - (if fly_h > 0i32 { fly_h + gap } else { 0i32 }) }
+    let bar_oy = (if fly_h > 0i32 { if edge is .Top { 0i32 } else { fly_h + gap } } else { 0i32 }) + pad
     let fly_rect = if fly_h > 0i32 { place_flyout(bar, bw, fly_h, mon, edge, gap) } else { Rect { x: bar.x, y: bar.y, w: bw, h: 0 } }
-    let win_y = if edge is .Top { bar.y } else { bar.y - (if fly_h > 0i32 { fly_h + gap } else { 0i32 }) }
-    let fly_y = if fly_h > 0i32 { fly_rect.y - win_y } else { 0i32 }
+    let win_x = bar.x - pad
+    let win_y = top_y - pad
+    let fly_y = if fly_h > 0i32 { fly_rect.y - top_y + pad } else { 0i32 }
     SceneGeom {
-        bar_w: bw, bar_h: bh, win_x: bar.x, win_y: win_y, win_w: bw,
-        win_h: total_h, bar_oy: bar_oy, fly_y: fly_y, fly_h: fly_h
+        bar_w: bw, bar_h: bh, win_x: win_x, win_y: win_y, win_w: bw + 2 * pad,
+        win_h: total_h + 2 * pad, bar_oy: bar_oy, fly_y: fly_y, fly_h: fly_h, pad: pad
     }
 }
 
@@ -1285,9 +1300,10 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let taskbar_created = User32.register_window_message(tcbuf.view_of())
 
         let gfx_ok = (std.sys.Env.var("SMOOTH_NEXT_GDI") ?? "") != "1" && SmoothC.running_wine() == 0 && SmoothC.gfx_start() != 0
+        let shadow = if gfx_ok && SmoothC.gfx_shadows_supported() != 0i32 { 1i32 } else { 0i32 }
         let base_ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         let ex = if gfx_ok { base_ex | WS_EX_NOREDIRECTIONBITMAP } else { base_ex | WS_EX_LAYERED }
-        let g0 = scene_geom(edge, dpi0, mon, 0u64, true, 0u32, 0i32)
+        let g0 = scene_geom(edge, dpi0, mon, 0u64, true, 0u32, 0i32, shadow)
         let hwnd = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, g0.win_x, g0.win_y, g0.win_w, g0.win_h, 0u64, 0u64, inst, 0u64)
         if hwnd == 0u64 { return 1u8 }
         let _ = SmoothC.windows_request(hwnd)
@@ -1305,11 +1321,11 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                     let mrect = Rect { x: ml, y: mt, w: mr - ml, h: mb - mt }
                     let mdpi = SmoothC.monitor_dpi(mi)
                     let md2 = if mdpi > 0i32 { mdpi.to_u32() } else { dpi0 }
-                    let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32)
+                    let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32, shadow)
                     let eh = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, mg.win_x, mg.win_y, mg.win_w, mg.win_h, 0u64, 0u64, inst, 0u64)
                     if eh != 0u64 {
                         let _ = SmoothC.win_glass(eh, if dark { 1i32 } else { 0i32 }, if transparent { 1i32 } else { 0i32 })
-                        let _ = SmoothC.round_region(eh, scale_dpi(18, md2))
+                        let _ = SmoothC.scene_region(eh, scale_dpi(18, md2), mg.pad, mg.bar_oy, mg.bar_h, 0i32, 0i32)
                         let _ = User32.show_window(eh, SW_SHOWNOACTIVATE)
                         let _ = User32.update_window(eh)
                         extras.push(ExtraBar { hwnd: eh, mon: mrect, dpi: md2 })
@@ -1323,7 +1339,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let aw = wide(a11y)
         defer keep(aw)
         let _ = SmoothC.set_a11y_name(hwnd, aw.view_of())
-        let _ = SmoothC.round_region(hwnd, scale_dpi(18, dpi0))
+        let _ = SmoothC.scene_region(hwnd, scale_dpi(18, dpi0), g0.pad, g0.bar_oy, g0.bar_h, 0i32, 0i32)
         let _ = SmoothC.set_window_dark(hwnd, if dark { 1i32 } else { 0i32 })
         SmoothC.audio_set_hwnd(hwnd)
         let _ = SmoothC.shell_hook(hwnd)
@@ -1365,6 +1381,7 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
         let cur_w = g0.win_w
         let cur_h = g0.win_h
         let cur_bar_oy = g0.bar_oy
+        let cur_pad = g0.pad
         let cur_fly_y = g0.fly_y
         let cur_fly_h = g0.fly_h
         let cur_bar_w = g0.bar_w
@@ -1411,7 +1428,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
             let sr = strip_rect(mon, edge is .Top, srh)
             let _ = SmoothC.strip_set(hwnd, se, sr.h, 1i32)
         }
-        let _ = present(hwnd, render_frame(g0.bar_w, g0.bar_h, snap), gfx_ok)
+        let init_dl = if g0.pad == 0i32 { render_frame(g0.bar_w, g0.bar_h, snap) } else { render_frame_offset(g0.bar_w, g0.bar_h, g0.pad.to_f32(), g0.bar_oy.to_f32(), snap) }
+        let _ = present(hwnd, init_dl, gfx_ok)
 
         let m = Msg { hwnd: 0u64, message: 0u32, wparam: 0u64, lparam: 0i64, time: 0u32, x: 0, y: 0, private: 0u32 }
         let quit = false
@@ -1694,8 +1712,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 } else {
                     if code == WM_MOUSEMOVE.to_u64() {
                         let pt = pt_of(eb.to_i64())
-                        let mx = pt.0
-                        let my = pt.1
+                        let mx = pt.0 - cur_pad
+                        let my = pt.1 - cur_pad
                         if drag_exe != "" {
                             if (mx - drag_x).abs() > 12i32 { drag_moved = true }
                             if drag_moved {
@@ -1755,8 +1773,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                         } else {
                             if code == WM_LBUTTONDOWN.to_u64() {
                                 let pt = pt_of(eb.to_i64())
-                                let mx = pt.0
-                                let my = pt.1
+                                let mx = pt.0 - cur_pad
+                                let my = pt.1 - cur_pad
                                 press = Animated.go(mut press, now, 1.0f32, motion.feedback())
                                 dirty = true
                                 if flyout == FLYOUT_VOLUME && my >= cur_fly_y && my < cur_fly_y + cur_fly_h {
@@ -1786,8 +1804,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                             } else {
                                 if code == WM_LBUTTONUP.to_u64() {
                                     let pt = pt_of(eb.to_i64())
-                                    let mx = pt.0
-                                    let my = pt.1
+                                    let mx = pt.0 - cur_pad
+                                    let my = pt.1 - cur_pad
                                     press = Animated.go(mut press, now, 0.0f32, motion.feedback())
                                     dragging = false
                                     let skip_click = drag_moved
@@ -2128,8 +2146,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                 } else {
                                     if code == WM_RBUTTONUP.to_u64() {
                                         let pt = pt_of(eb.to_i64())
-                                        let mx = pt.0
-                                        let my = pt.1
+                                        let mx = pt.0 - cur_pad
+                                        let my = pt.1 - cur_pad
                                         let byy = my - cur_bar_oy
                                         let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
                                         let hit: Option<Region> = if byy >= 0 && byy < cur_bar_h { l.hit(mx, byy) } else { Option.None }
@@ -2169,8 +2187,8 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                                             let wp = ea.to_i64()
                                             let delta = signed16(wp >> 16i64)
                                             let cur = SmoothC.cursor_client(hwnd)
-                                            let cx = (cur & 0xFFFFFFFFu64).to_i64().to_i32()
-                                            let cy = ((cur >> 32u32) & 0xFFFFFFFFu64).to_i64().to_i32()
+                                            let cx = (cur & 0xFFFFFFFFu64).to_i64().to_i32() - cur_pad
+                                            let cy = ((cur >> 32u32) & 0xFFFFFFFFu64).to_i64().to_i32() - cur_pad
                                             let byy = cy - cur_bar_oy
                                             let l = snapshot_layout(snap, cur_bar_w, cur_bar_h)
                                             if byy >= 0 && byy < cur_bar_h {
@@ -2315,11 +2333,11 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                             let mrect = Rect { x: ml, y: mt, w: mr - ml, h: mb - mt }
                             let mdpi = SmoothC.monitor_dpi(mi)
                             let md2 = if mdpi > 0i32 { mdpi.to_u32() } else { dpi0 }
-                            let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32)
+                            let mg = scene_geom(edge, md2, mrect, 0u64, true, 0u32, 0i32, shadow)
                             let eh = User32.create_window(ex, cls.view_of(), title.view_of(), WS_POPUP, mg.win_x, mg.win_y, mg.win_w, mg.win_h, 0u64, 0u64, inst, 0u64)
                             if eh != 0u64 {
                                 let _ = SmoothC.win_glass(eh, if !snap.light { 1i32 } else { 0i32 }, if snap.transparent { 1i32 } else { 0i32 })
-                                let _ = SmoothC.round_region(eh, scale_dpi(18, md2))
+                                let _ = SmoothC.scene_region(eh, scale_dpi(18, md2), mg.pad, mg.bar_oy, mg.bar_h, 0i32, 0i32)
                                 let _ = User32.show_window(eh, SW_SHOWNOACTIVATE)
                                 let _ = User32.update_window(eh)
                                 extras.push(ExtraBar { hwnd: eh, mon: mrect, dpi: md2 })
@@ -2353,19 +2371,20 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                     }
                 }
             }
-            let geom = scene_geom(edge, dpi, mon, snap.apps.len(), true, flyout, fh)
+            let geom = scene_geom(edge, dpi, mon, snap.apps.len(), true, flyout, fh, shadow)
             if geom.win_x != cur_x || geom.win_y != cur_y || geom.win_w != cur_w || geom.win_h != cur_h {
                 cur_x = geom.win_x
                 cur_y = geom.win_y
                 cur_w = geom.win_w
                 cur_h = geom.win_h
                 cur_bar_oy = geom.bar_oy
+                cur_pad = geom.pad
                 cur_fly_y = geom.fly_y
                 cur_fly_h = geom.fly_h
                 cur_bar_w = geom.bar_w
                 cur_bar_h = geom.bar_h
                 let _ = User32.set_window_pos(hwnd, 0xFFFFFFFFFFFFFFFFu64, geom.win_x, geom.win_y, geom.win_w, geom.win_h, 0x0050u32)
-                let _ = SmoothC.scene_region(hwnd, scale_dpi(18, dpi), geom.bar_oy, geom.bar_h, geom.fly_y, geom.fly_h)
+                let _ = SmoothC.scene_region(hwnd, scale_dpi(18, dpi), geom.pad, geom.bar_oy, geom.bar_h, geom.fly_y, geom.fly_h)
                 dirty = true
             }
             let moving = !Animated.settled(hover, now) || !Animated.settled(appear, now) || !Animated.settled(press, now)
@@ -2374,19 +2393,19 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                 snap.hover_t = hover.value(now)
                 snap.appear = appear.value(now)
                 snap.press_t = press.value(now)
-                let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, 0.0f32, geom.bar_oy.to_f32(), snap)
+                let bar_dl = render_frame_offset(geom.bar_w, geom.bar_h, geom.pad.to_f32(), geom.bar_oy.to_f32(), snap)
                 let scene = DisplayList.new()
                 if flyout >= FLYOUT_LAUNCHER {
                     let pd = build_panel_data(cfg, snap, flyout, if flyout == FLYOUT_LAUNCHER { launcher_q.clone() } else { clip_q.clone() }, launcher_list, if flyout == FLYOUT_LAUNCHER { launcher_sel } else { if flyout == FLYOUT_CLIPBOARD { clip_sel } else { if flyout == FLYOUT_SETTINGS { set_sel } else { sw.selected } } }, clips_vis, set_rows, sw, appear.value(now), set_msg)
                     let pdl = render_panel(geom.bar_w, geom.fly_h, dpi, flyout, pd)
-                    scene.append_offset(pdl, geom.fly_y.to_f32())
+                    if geom.pad == 0i32 { scene.append_offset(pdl, geom.fly_y.to_f32()) } else { scene.append_offset_xy(pdl, geom.pad.to_f32(), geom.fly_y.to_f32()) }
                     if flyout == FLYOUT_SWITCHER {
                         SmoothC.thumb_clear()
                         let sv = switcher_visible_list(sw)
                         for i in 0..sv.len() {
                             if i >= 3u64 { break }
                             let r = switch_cell(geom.bar_w, dpi, i, sv.len())
-                            let _ = SmoothC.thumb_add(hwnd, sv[i].hwnd, r.x, geom.fly_y + r.y + scale_dpi(6, dpi), r.w - scale_dpi(12, dpi), r.h - scale_dpi(38, dpi))
+                            let _ = SmoothC.thumb_add(hwnd, sv[i].hwnd, geom.pad + r.x, geom.fly_y + r.y + scale_dpi(6, dpi), r.w - scale_dpi(12, dpi), r.h - scale_dpi(38, dpi))
                         }
                     } else {
                         SmoothC.thumb_clear()
@@ -2395,21 +2414,21 @@ pub layer WindowOs.Live: WindowOs needs { smooth_next.SmoothC, smooth_next.User3
                     if flyout != 0u32 {
                         let fd = make_fly_data(snap, menu_items, start_names, cal_year, cal_month, cal_today, appear.value(now))
                         let fdl = render_flyout(geom.bar_w, geom.fly_h, dpi, flyout, fd)
-                        scene.append_offset(fdl, geom.fly_y.to_f32())
+                        if geom.pad == 0i32 { scene.append_offset(fdl, geom.fly_y.to_f32()) } else { scene.append_offset_xy(fdl, geom.pad.to_f32(), geom.fly_y.to_f32()) }
                     }
                 }
                 scene.append(bar_dl)
                 let _ = present(hwnd, scene, gfx_ok)
                 for xi in 0..extras.len() {
                     let eb2 = extras[xi]
-                    let eg = scene_geom(edge, eb2.dpi, eb2.mon, snap.apps.len(), true, 0u32, 0i32)
+                    let eg = scene_geom(edge, eb2.dpi, eb2.mon, snap.apps.len(), true, 0u32, 0i32, shadow)
                     let _ = User32.set_window_pos(eb2.hwnd, 0xFFFFFFFFFFFFFFFFu64, eg.win_x, eg.win_y, eg.win_w, eg.win_h, 0x0050u32)
                     if eb2.region_w != eg.win_w || eb2.region_h != eg.win_h {
-                        let _ = SmoothC.round_region(eb2.hwnd, scale_dpi(18, eb2.dpi))
+                        let _ = SmoothC.scene_region(eb2.hwnd, scale_dpi(18, eb2.dpi), eg.pad, eg.bar_oy, eg.bar_h, 0i32, 0i32)
                         let updated = ExtraBar { hwnd: eb2.hwnd, mon: eb2.mon, dpi: eb2.dpi, region_w: eg.win_w, region_h: eg.win_h }
                         extras[xi] = updated
                     }
-                    let edl = render_frame_offset(eg.bar_w, eg.bar_h, 0.0f32, eg.bar_oy.to_f32(), snap)
+                    let edl = render_frame_offset(eg.bar_w, eg.bar_h, eg.pad.to_f32(), eg.bar_oy.to_f32(), snap)
                     let _ = present(eb2.hwnd, edl, gfx_ok)
                 }
             }
